@@ -141,6 +141,7 @@ apps() {
     envvars+=("AUTH_DISABLED=true")
   fi
   if [[ -n "${ADMIN_EMAILS:-}" ]]; then envvars+=("ADMIN_EMAILS=${ADMIN_EMAILS}"); fi
+  if [[ -n "${CORS_ORIGIN_REGEX:-}" ]]; then envvars+=("CORS_ORIGIN_REGEX=${CORS_ORIGIN_REGEX}"); fi
   if [[ -n "${BOOTSTRAP_OWNER_EMAIL:-}" ]]; then
     envvars+=("BOOTSTRAP_OWNER_EMAIL=${BOOTSTRAP_OWNER_EMAIL}")
   fi

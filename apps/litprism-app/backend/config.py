@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     # Comma-separated list of allowed browser origins, e.g.
     # "https://litprism.vercel.app,https://litprism.org". "*" allows any origin.
     cors_origins: str = "*"
+    # Optional regex for extra allowed origins, matched against the whole origin. For Vercel
+    # preview deployments: r"https://litprism-[a-z0-9-]+\.vercel\.app". Empty = none.
+    cors_origin_regex: str = ""
     # Auth (Supabase). SUPABASE_URL is the project URL, used for the JWKS endpoint and issuer.
     supabase_url: str = ""
     # Only for legacy HS256 Supabase projects; leave empty to verify via JWKS.
@@ -48,6 +51,18 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def cors_kwargs(self) -> dict:
+        """Keyword arguments for Starlette's CORSMiddleware."""
+        origins = self.cors_origin_list
+        return {
+            "allow_origins": origins,
+            "allow_origin_regex": self.cors_origin_regex.strip() or None,
+            "allow_credentials": origins != ["*"],
+            "allow_methods": ["*"],
+            "allow_headers": ["*"],
+        }
 
     @property
     def admin_email_list(self) -> list[str]:
