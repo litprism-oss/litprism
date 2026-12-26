@@ -7,8 +7,12 @@ docs/litprism-session7.3-screening-pipeline.md
 docs/litprism-session8-upload-dedup-export.md
 .claude/*
 !.claude/skills/
-CLAUDE.md
 docs/*.md
+# Published: shared agent rules and the UI redesign specs (needed by cloud sessions)
+!docs/litprism-ui-redesign.md
+!docs/STATUS.md
+!docs/litprism-session17.*.md
+!docs/litprism-session18.*.md
 
 # Environment variables
 .env
