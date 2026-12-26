@@ -3,7 +3,7 @@
 > Covers: backend + frontend
 > Prereq: Session 18.5 merged.
 > Branch: `feat/reporting-ai`
-> Next: — (redesign complete; update CLAUDE.md status tables)
+> Next: — (redesign complete; update `docs/STATUS.md`)
 
 ---
 

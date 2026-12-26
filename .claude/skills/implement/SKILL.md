@@ -6,13 +6,13 @@ description: Implement a LitPrism build session, feature or fix end to end — r
 # Implement a LitPrism change
 
 LitPrism is built in numbered sessions. Each has a spec in `docs/` and a row in the
-CLAUDE.md status tables. The spec says *what*; CLAUDE.md says *how* (architecture
+`docs/STATUS.md`. The spec says *what*; CLAUDE.md says *how* (architecture
 rules that must not change). Your job is to turn the spec into a working, tested
 change on its own branch.
 
 ## 1. Orient before writing code
 
-1. Read the CLAUDE.md "Build status" tables to find the session (the `⏳ Next` row
+1. Read `docs/STATUS.md` to find the session (the `⏳ Next` row
    unless the user names one) and its spec + branch in "Session specs".
 2. Read **only that session's** doc. Older session docs describe superseded states and
    will mislead you.
@@ -35,7 +35,7 @@ git checkout -b <branch from the spec table>   # feat/<name> or fix/<name>
 
 ## 3. Write the code
 
-Follow the "Key architecture decisions" in CLAUDE.md — they are load-bearing:
+Follow the "Architecture rules" in CLAUDE.md — they are load-bearing:
 async SQLAlchemy everywhere, all schemas in `api/schemas.py`, all models in
 `db/models.py` (new columns via Alembic migration), UUID string PKs, Celery only for
 long-running work, `ReviewType` from `enums.py`, frontend API calls only through
@@ -65,7 +65,8 @@ Backend habits that matter here:
   needs has to be in the DB or Redis.
 
 Frontend habits:
-- Work one file at a time and tell the user what changed (CLAUDE.md asks for this).
+- Interactive: work one file at a time and tell the user what changed (CLAUDE.md asks for
+  this). Unattended: follow the `cloud-session` skill instead.
 - Mirror backend schemas field-for-field in `types.ts`.
 - Surface mutation errors (`toast.error(err.message)` via `sonner`) — `api.ts` already
   turns the backend `detail` into the error message.
@@ -79,10 +80,9 @@ touched the screening pipeline, extend `tests/test_e2e_screening_flow.py`.
 
 1. Run the full checks from the `build` skill (backend tests, ruff on changed files,
    `npm run build`).
-2. Update the session's row in CLAUDE.md (`⏳ Next` → `✅ Complete — on <branch>, pending merge`)
-   and the API surface list if you added routes. CLAUDE.md is gitignored, so this is a
-   local note, not part of the commit.
-3. Write a commit message in the repo's format (see CLAUDE.md "Commit format"), e.g.
+2. Update the session's row in `docs/STATUS.md` (`⏳` → `🔍 PR open`, later `✅ Merged`).
+   It is tracked, so the change goes in the same branch.
+3. Write a commit message in the repo's format (see CLAUDE.md, "Commit format"), e.g.
    `feat(app-backend): Session 16 — <summary>`. No `Co-Authored-By` trailer.
 4. Stage specific files only (never `git add -A` / `git add .`). Commit, push or merge
    only when the user has asked for it in this session — otherwise hand them the

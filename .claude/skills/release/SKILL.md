@@ -16,8 +16,9 @@ later push or merge.
 - Repo commit format, e.g. `fix(screening): …`, `feat(app-backend): Session 16 — …`,
   `test(app-backend): …`. One logical change per commit.
 - No `Co-Authored-By` trailer.
-- `CLAUDE.md`, `docs/*.md` and `.claude/*` (except `.claude/skills/`) are gitignored on
-  purpose — don't force-add them.
+- `CLAUDE.md`, `docs/STATUS.md`, `docs/litprism-ui-redesign.md`, the 17.x/18.x specs and
+  `.claude/skills/` are tracked. Other `docs/*.md` and `.claude/*` are gitignored on purpose —
+  don't force-add them.
 
 ## 2. Pull request into dev
 

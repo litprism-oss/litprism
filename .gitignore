@@ -10,6 +10,7 @@ docs/litprism-session8-upload-dedup-export.md
 docs/*.md
 # Published: shared agent rules and the UI redesign specs (needed by cloud sessions)
 !docs/litprism-ui-redesign.md
+!docs/STATUS.md
 !docs/litprism-session17.*.md
 !docs/litprism-session18.*.md
 
