@@ -94,6 +94,7 @@ Variables (Variables tab, not Secrets):
 | `BOOTSTRAP_OWNER_EMAIL` | first deploy | your Google/GitHub email. The first time you sign in with it, you take ownership of the projects that existed before login was added |
 | `ADMIN_EMAILS` | optional | comma-separated emails with unlimited credits (used from Session 16.3) |
 | `CORS_ORIGINS` | optional | default `*` |
+| `CORS_ORIGIN_REGEX` | optional | extra origins as a regex, for Vercel previews: `https://litprism-[a-z0-9-]+\.vercel\.app` (see "Preview deployments") |
 | `LLM_PROVIDER` | optional | `openai`, `gemini`, `azure` or `ollama`. Inferred from whichever API key you set |
 | `LLM_CONCURRENCY` | optional | articles screened at once; default 3 for Gemini (free keys rate-limit quickly), 10 for other providers |
 | `LLM_MODEL` | optional | defaults: `gpt-4o-mini` for OpenAI, `gemini-3.5-flash-lite` for Gemini |
@@ -199,6 +200,36 @@ Supabase's Site URL and redirect URLs (Session 16.2) should use `https://litpris
 3. Deploy. The `VITE_*` values are baked in at build time: redeploy after changing them.
 4. Set the GitHub variable `CORS_ORIGINS` to your Vercel URL (e.g. `https://litprism.vercel.app`)
    and re-run the workflow.
+
+## Preview deployments (test a PR in the browser)
+
+Every pull request gets its own Vercel preview site, so a change can be tried as an end user
+before it is merged. Cloud Claude Code sessions rely on this: they open a PR, and you test the
+preview link from the PR page.
+
+One-time setup:
+
+1. **Vercel → Project → Settings → Git:** previews are on by default for every branch. Check
+   that "Preview Deployments" is not disabled, and that the Vercel GitHub app comments the
+   preview URL on PRs.
+2. **Vercel → Settings → Environment Variables → Preview:** set `VITE_API_URL`, `VITE_WS_URL`,
+   `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`. For frontend-only PRs these can point at the
+   production API.
+3. **GitHub variable `CORS_ORIGIN_REGEX`** = `https://litprism-[a-z0-9-]+\.vercel\.app`, then
+   re-run **Deploy to Azure** once. (Adjust `litprism` if the Vercel project has another name;
+   preview hosts look like `<project>-git-<branch>-<team>.vercel.app`.) `CORS_ORIGINS` stays the
+   exact production list.
+4. **Supabase → Authentication → URL Configuration → Redirect URLs:** add
+   `https://litprism-*.vercel.app/**` so Google/GitHub sign-in returns to the preview.
+
+Limits:
+
+- **Production branch is `dev`.** Merging a PR into `dev` deploys the frontend to the real site
+  straight away. Test on the preview first.
+- **Backend changes are not previewed.** A preview frontend talks to the production API. For a
+  PR that changes the API or database (Sessions 18.x), either deploy the backend (Deploy to
+  Azure) right after merging and test on the real site, or set up a staging API (a second
+  Container App + Supabase branch) and point the Preview `VITE_API_URL` at it.
 
 ## Cost and shutting down
 

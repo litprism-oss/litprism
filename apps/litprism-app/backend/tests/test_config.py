@@ -33,6 +33,46 @@ def test_cors_origins_parses_comma_separated_list():
     assert s.cors_origin_list == ["https://a.example.com", "https://b.example.com"]
 
 
+PREVIEW_REGEX = r"https://litprism-[a-z0-9-]+\.vercel\.app"
+
+
+def test_cors_origin_regex_default_is_off():
+    assert Settings().cors_kwargs["allow_origin_regex"] is None
+
+
+def _cors_app(settings: Settings):
+    from fastapi import FastAPI
+    from fastapi.middleware.cors import CORSMiddleware
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    app.add_middleware(CORSMiddleware, **settings.cors_kwargs)
+
+    @app.get("/ping")
+    def ping():
+        return {"ok": True}
+
+    return TestClient(app)
+
+
+@pytest.mark.parametrize(
+    ("origin", "allowed"),
+    [
+        ("https://litprism.org", True),  # listed exactly
+        ("https://litprism-git-feat-ui-shell-team.vercel.app", True),  # preview, via regex
+        ("https://evil.vercel.app", False),
+        ("https://litprism-x.vercel.app.evil.com", False),  # regex must match the whole origin
+    ],
+)
+def test_cors_allows_listed_origins_and_previews(origin, allowed):
+    settings = Settings(cors_origins="https://litprism.org", cors_origin_regex=PREVIEW_REGEX)
+    client = _cors_app(settings)
+    r = client.get("/ping", headers={"Origin": origin})
+    assert (r.headers.get("access-control-allow-origin") == origin) is allowed
+    if allowed:
+        assert r.headers.get("access-control-allow-credentials") == "true"
+
+
 def test_pooler_safe_kwargs_only_for_asyncpg():
     assert _engine_kwargs("sqlite+aiosqlite:///./x.db") == {}
     kwargs = _engine_kwargs("postgresql+asyncpg://u:p@h/db")
