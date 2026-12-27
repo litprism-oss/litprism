@@ -477,10 +477,11 @@ class FulltextStatusOut(BaseModel):
 
 
 class FulltextScreeningEligibilityOut(BaseModel):
-    eligible: int  # uncertain (abstract) + fulltext_status=retrieved
-    uncertain_total: int  # all uncertain from abstract screening
-    retrieved: int  # fulltext_status=retrieved among uncertain
-    unavailable: int  # fulltext_status=unavailable among uncertain
+    eligible: int  # full-text candidates with fulltext_status=retrieved
+    candidates_total: int  # abstract include or uncertain (effective, active criteria)
+    retrieved: int  # fulltext_status=retrieved among candidates
+    unavailable: int  # fulltext_status=unavailable among candidates
+    assessed: int = 0  # candidates that already have a full-text result
 
 
 # ---------------------------------------------------------------------------
@@ -497,9 +498,11 @@ class PRISMAFlowCountsOut(BaseModel):
     uncertain: int  # routed to full-text review
     fulltext_assessed: int | None  # None until any full-text result exists
     fulltext_excluded: int | None
-    studies_included: int  # abstract includes + full-text includes
-    reports_sought: int = 0  # articles sent to full-text review (uncertain at abstract stage)
+    studies_included: int  # articles whose full-text decision is include (active criteria)
+    # every abstract pass (include or uncertain); sought = assessed + not retrieved + awaiting
+    reports_sought: int = 0
     reports_not_retrieved: int = 0  # of those, marked not retrievable
+    abstract_passed_no_fulltext: int = 0  # passed abstract, no full-text decision yet
     fulltext_excluded_by_reason: dict[str, int] = {}
     # Session 18.6: abstract-stage excludes by who made the final call.
     excluded_by_automation: int = 0

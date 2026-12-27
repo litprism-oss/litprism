@@ -8,7 +8,7 @@ logger = logging.getLogger(__name__)
 
 @celery_app.task(bind=True, max_retries=2)
 def retrieve_fulltext_task(self, project_id: str) -> dict:
-    """Background task to retrieve full text for uncertain articles in a project."""
+    """Background task to retrieve full text for full-text candidates in a project."""
     from db.engine import AsyncSessionLocal
     from services.fulltext import retrieve_fulltext_for_project
 

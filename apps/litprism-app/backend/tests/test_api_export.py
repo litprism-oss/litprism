@@ -82,7 +82,10 @@ async def test_prisma_counts_abstract_only(client, project_id, articles_with_dec
     assert data["records_screened"] == 5
     assert data["excluded_screening"] == 1
     assert data["uncertain"] == 1
-    assert data["studies_included"] == 3
+    # Abstract passes are not "included" until a full-text decision exists.
+    assert data["studies_included"] == 0
+    assert data["reports_sought"] == 4  # 3 includes + 1 uncertain
+    assert data["abstract_passed_no_fulltext"] == 4
     assert data["fulltext_assessed"] is None  # Eligibility row stays pending
 
 
@@ -112,7 +115,16 @@ async def test_prisma_counts_with_fulltext_overrides_and_errors(
     assert data["excluded_screening"] == 2  # 1 model + 1 human override
     assert data["fulltext_assessed"] == 1  # error tombstone not counted
     assert data["fulltext_excluded"] == 0
-    assert data["studies_included"] == 3  # 2 abstract + 1 full-text
+    assert data["studies_included"] == 1  # full-text includes only
+    # Candidates: articles 0, 2 (include) and 3 (uncertain); article 1 was overridden to exclude.
+    assert data["reports_sought"] == 3
+    assert data["abstract_passed_no_fulltext"] == 2
+    assert (
+        data["reports_sought"]
+        == data["fulltext_assessed"]
+        + data["reports_not_retrieved"]
+        + data["abstract_passed_no_fulltext"]
+    )
 
 
 async def test_prisma_s_export_still_builds(client, project_id, articles_with_decisions):

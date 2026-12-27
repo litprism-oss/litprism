@@ -14,7 +14,7 @@ from litprism.screen.screener import Screener
 from services import activity, spotcheck
 from services.exclusion import suggest_reason
 from services.label_check import compare, parse_labels
-from services.screening import get_fulltext_eligible_articles
+from services.screening import fulltext_candidates_stmt, get_fulltext_eligible_articles
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tasks.screening import screen_coordinator
@@ -721,33 +721,41 @@ async def _fulltext_eligibility_counts(
     project_id: str, db: AsyncSession
 ) -> FulltextScreeningEligibilityOut:
     """
-    Count uncertain articles (from abstract screening) broken down by
-    full-text retrieval status.
+    Count full-text candidates (effective abstract decision include or uncertain under the
+    active criteria), broken down by retrieval status, plus how many already have a
+    full-text result.
     """
+    criteria = await _get_active_criteria(project_id, db)
+    candidates = fulltext_candidates_stmt(project_id, criteria.id if criteria else None).subquery()
     rows = (
         await db.execute(
-            # An article can be uncertain under several criteria versions — count it once.
-            select(Article.fulltext_status, func.count(Article.id.distinct()).label("n"))
-            .join(ScreeningResult, ScreeningResult.article_id == Article.id)
-            .where(
-                Article.project_id == project_id,
-                ScreeningResult.decision == "uncertain",
-                ScreeningResult.stage == "abstract",
+            select(candidates.c.fulltext_status, func.count()).group_by(
+                candidates.c.fulltext_status
             )
-            .group_by(Article.fulltext_status)
         )
     ).all()
-
-    counts: dict[str | None, int] = {r.fulltext_status: r.n for r in rows}
+    counts: dict[str | None, int] = {status: n for status, n in rows}
     retrieved = counts.get("retrieved", 0)
-    unavailable = counts.get("unavailable", 0)
-    uncertain_total = sum(counts.values())
-
+    assessed = 0
+    if criteria is not None:
+        assessed = (
+            await db.scalar(
+                select(func.count(ScreeningResult.article_id.distinct())).where(
+                    ScreeningResult.project_id == project_id,
+                    ScreeningResult.criteria_id == criteria.id,
+                    ScreeningResult.stage == "fulltext",
+                    ScreeningResult.decision != "error",
+                    ScreeningResult.article_id.in_(select(candidates.c.id)),
+                )
+            )
+            or 0
+        )
     return FulltextScreeningEligibilityOut(
         eligible=retrieved,
-        uncertain_total=uncertain_total,
+        candidates_total=sum(counts.values()),
         retrieved=retrieved,
-        unavailable=unavailable,
+        unavailable=counts.get("unavailable", 0),
+        assessed=assessed,
     )
 
 
@@ -779,8 +787,8 @@ async def start_fulltext_screening(
     user: CurrentUser,
 ) -> ScreeningRunOut:
     """
-    Start a full-text screening run targeting uncertain articles that have
-    retrieved full text available.
+    Start a full-text screening run for full-text candidates (abstract include or uncertain)
+    that have retrieved full text available.
     """
     project = await db.get(Project, project_id)
     if project is None:

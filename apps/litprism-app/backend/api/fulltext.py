@@ -5,6 +5,7 @@ from db.models import Article
 from dependencies import CurrentUser, get_owned_project, require_member
 from fastapi import APIRouter, Depends, HTTPException
 from services import activity
+from services.screening import active_criteria_id, fulltext_candidates_stmt
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tasks.fulltext import retrieve_fulltext_task
@@ -22,12 +23,13 @@ async def trigger_fulltext_retrieval(
     db: DB,
     user: CurrentUser,
 ) -> dict:
-    """Trigger background full-text retrieval for all articles not yet attempted."""
+    """Trigger background full-text retrieval for candidates (abstract include/uncertain)."""
+    candidates = fulltext_candidates_stmt(project_id, await active_criteria_id(project_id, db))
     result = await db.execute(
-        select(func.count(Article.id)).where(
-            Article.project_id == project_id,
-            Article.fulltext_text.is_(None),
-            Article.fulltext_status.is_(None),
+        select(func.count()).select_from(
+            candidates.where(
+                Article.fulltext_text.is_(None), Article.fulltext_status.is_(None)
+            ).subquery()
         )
     )
     count = result.scalar()

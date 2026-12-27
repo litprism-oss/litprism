@@ -15,7 +15,7 @@ from db.models import (
 from dependencies import CurrentUser, get_owned_project
 from fastapi import APIRouter, Depends, HTTPException, Query
 from services import activity, reporting
-from services.exclusion import NOT_RETRIEVABLE, fulltext_reason_counts
+from services.exclusion import NOT_RETRIEVABLE, awaiting_fulltext_count, fulltext_reason_counts
 from services.export import (
     build_audit_log_csv,
     export_articles,
@@ -150,6 +150,9 @@ async def _prisma_counts(
     sought, not_retrieved, by_reason = await fulltext_reason_counts(
         project_id, active_criteria.id if active_criteria else None, db
     )
+    awaiting = await awaiting_fulltext_count(
+        project_id, active_criteria.id if active_criteria else None, db
+    )
 
     return PRISMAFlowCountsOut(
         db_records=sum(sq.result_count or 0 for sq in source_queries),
@@ -160,10 +163,8 @@ async def _prisma_counts(
         uncertain=by_decision.get(("abstract", "uncertain"), 0),
         fulltext_assessed=stage_total("fulltext") if has_fulltext else None,
         fulltext_excluded=by_decision.get(("fulltext", "exclude"), 0) if has_fulltext else None,
-        studies_included=(
-            by_decision.get(("abstract", "include"), 0)
-            + by_decision.get(("fulltext", "include"), 0)
-        ),
+        studies_included=by_decision.get(("fulltext", "include"), 0),
+        abstract_passed_no_fulltext=awaiting,
         reports_sought=sought,
         reports_not_retrieved=not_retrieved,
         fulltext_excluded_by_reason=by_reason,

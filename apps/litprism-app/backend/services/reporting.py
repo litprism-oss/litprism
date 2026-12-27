@@ -219,6 +219,7 @@ async def build_readiness(
     sample, checked = spot.get("sample_size", 0), spot.get("checked", 0)
     spot_ok = not spot.get("enabled") or checked >= sample
     missing_reason = counts.get("fulltext_excluded_by_reason", {}).get("unspecified", 0)
+    awaiting = counts.get("abstract_passed_no_fulltext", 0)
     open_ft = fulltext["pending"] + fulltext["unavailable"] + fulltext["error"]
 
     def item(key: str, ok: bool, detail: str, url: str) -> dict:
@@ -247,6 +248,15 @@ async def build_readiness(
             "Every full text is retrieved or marked not retrievable."
             if open_ft == 0
             else f"{_n(open_ft)} full texts are still missing.",
+            f"{base}/fulltext",
+        ),
+        item(
+            "fulltext_decided",
+            awaiting == 0,
+            "Every article that passed abstract screening has a full-text decision."
+            if awaiting == 0
+            else f"{_n(awaiting)} articles passed abstract screening but have no full-text "
+            "decision.",
             f"{base}/fulltext",
         ),
         item(

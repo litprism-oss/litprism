@@ -279,7 +279,7 @@ async def test_abstract_then_fulltext_flow_updates_prisma(harness):
     assert prisma["records_screened"] == 6
     assert prisma["excluded_screening"] == 1
     assert prisma["uncertain"] == 3
-    assert prisma["studies_included"] == 2
+    assert prisma["studies_included"] == 0  # abstract passes are not included yet
     assert prisma["fulltext_assessed"] is None  # Eligibility row still pending
 
     # --- Full-text retrieval (simulated) -------------------------------------
@@ -292,7 +292,14 @@ async def test_abstract_then_fulltext_flow_updates_prisma(harness):
         },
     )
     elig = (await h.client.get(f"/projects/{project_id}/screening/fulltext-eligibility")).json()
-    assert elig == {"eligible": 2, "uncertain_total": 3, "retrieved": 2, "unavailable": 1}
+    # Candidates: 2 abstract includes + 3 uncertain; only the uncertain ones were retrieved here.
+    assert elig == {
+        "eligible": 2,
+        "candidates_total": 5,
+        "retrieved": 2,
+        "unavailable": 1,
+        "assessed": 0,
+    }
 
     # --- Full-text screening -------------------------------------------------
     resp = await h.client.post(f"/projects/{project_id}/screening/fulltext-run", json={})
@@ -312,7 +319,7 @@ async def test_abstract_then_fulltext_flow_updates_prisma(harness):
     prisma = (await h.client.get(f"/projects/{project_id}/prisma-counts")).json()
     assert prisma["fulltext_assessed"] == 2
     assert prisma["fulltext_excluded"] == 1
-    assert prisma["studies_included"] == 3  # 2 abstract + 1 full-text
+    assert prisma["studies_included"] == 1  # full-text includes only
 
     # A second full-text run has nothing left to do.
     resp = await h.client.post(f"/projects/{project_id}/screening/fulltext-run", json={})
