@@ -207,8 +207,23 @@ export interface CriteriaOut {
   version: number
   inclusion: string[]
   exclusion: string[]
-  is_active: boolean
+  uncertain_threshold: number
   created_at: string
+  superseded_at: string | null
+}
+
+export interface CriteriaCreate {
+  inclusion: string[]
+  exclusion: string[]
+  uncertain_threshold?: number
+}
+
+export interface StaleCountOut {
+  project_id: string
+  active_criteria_version: number
+  stale_results: number
+  unscreened: number
+  total_articles: number
 }
 
 export interface ScreeningRunOut {

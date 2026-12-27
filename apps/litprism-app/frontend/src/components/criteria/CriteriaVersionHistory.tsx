@@ -1,157 +1,71 @@
-import { useState } from 'react'
+import { diffCriteria } from '@/lib/criteriaDiff'
 import type { CriteriaOut } from '@/lib/types'
 
-function formatDate(iso: string) {
-  return new Date(iso).toLocaleDateString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  })
-}
+const formatDate = (iso: string) =>
+  new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 
-interface VersionRowProps {
-  criteria: CriteriaOut
-}
-
-function VersionRow({ criteria }: VersionRowProps) {
-  const [expanded, setExpanded] = useState(false)
-
+function DiffGroup({ title, previous, current }: { title: string; previous: string[]; current: string[] }) {
+  const diff = diffCriteria(previous, current)
+  if (diff.added.length + diff.removed.length + diff.unchanged.length === 0) return null
   return (
-    <div style={{ borderBottom: '0.5px solid var(--color-border-tertiary)' }}>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          padding: '8px 0',
-          cursor: 'pointer',
-          fontSize: '12px',
-          color: 'var(--color-text-secondary)',
-        }}
-        onClick={() => setExpanded((v) => !v)}
-      >
-        <span>
-          {expanded ? '▼' : '▶'}&nbsp;&nbsp;v{criteria.version} — {formatDate(criteria.created_at)}{' '}
-          — {criteria.inclusion.length} inclusion · {criteria.exclusion.length} exclusion
-        </span>
-        {criteria.is_active && (
-          <span
-            style={{
-              fontSize: '11px',
-              padding: '2px 8px',
-              borderRadius: '99px',
-              background: '#EAF3DE',
-              color: '#27500A',
-              flexShrink: 0,
-              marginLeft: '12px',
-            }}
-          >
-            Active
-          </span>
-        )}
-      </div>
-      {expanded && (
-        <div style={{ paddingBottom: '10px', paddingLeft: '16px' }}>
-          {criteria.inclusion.length > 0 && (
-            <div style={{ marginBottom: '8px' }}>
-              <p
-                style={{
-                  fontSize: '11px',
-                  fontWeight: 500,
-                  color: 'var(--color-text-tertiary)',
-                  marginBottom: '4px',
-                }}
-              >
-                Inclusion
-              </p>
-              {criteria.inclusion.map((item, i) => (
-                <p
-                  key={i}
-                  style={{
-                    fontSize: '12px',
-                    color: 'var(--color-text-secondary)',
-                    padding: '2px 0',
-                  }}
-                >
-                  {item}
-                </p>
-              ))}
-            </div>
-          )}
-          {criteria.exclusion.length > 0 && (
-            <div>
-              <p
-                style={{
-                  fontSize: '11px',
-                  fontWeight: 500,
-                  color: 'var(--color-text-tertiary)',
-                  marginBottom: '4px',
-                }}
-              >
-                Exclusion
-              </p>
-              {criteria.exclusion.map((item, i) => (
-                <p
-                  key={i}
-                  style={{
-                    fontSize: '12px',
-                    color: 'var(--color-text-secondary)',
-                    padding: '2px 0',
-                  }}
-                >
-                  {item}
-                </p>
-              ))}
-            </div>
-          )}
-        </div>
+    <div className="mt-4">
+      <h3 className="mb-2 text-xs font-semibold tracking-[0.04em] text-text-2 uppercase">{title}</h3>
+      <ul className="space-y-2">
+        {diff.removed.map((c) => (
+          <li key={`r-${c}`} className="flex flex-wrap items-baseline gap-2">
+            <span className="rounded-full bg-exclude-bg px-2 py-0.5 text-xs font-medium text-exclude-fg">
+              Removed
+            </span>
+            <span className="text-text-2 line-through">{c}</span>
+          </li>
+        ))}
+        {diff.added.map((c) => (
+          <li key={`a-${c}`} className="flex flex-wrap items-baseline gap-2">
+            <span className="rounded-full bg-include-bg px-2 py-0.5 text-xs font-medium text-include-fg">
+              Added
+            </span>
+            <span className="font-medium text-ink">{c}</span>
+          </li>
+        ))}
+      </ul>
+      {diff.unchanged.length > 0 && (
+        <p className="mt-2 text-[13px] text-text-2">
+          Unchanged: {diff.unchanged.join(' · ')}
+        </p>
       )}
     </div>
   )
 }
 
-interface CriteriaVersionHistoryProps {
-  versions: CriteriaOut[]
-}
-
-export function CriteriaVersionHistory({ versions }: CriteriaVersionHistoryProps) {
-  const [open, setOpen] = useState(false)
-
-  if (versions.length === 0) return null
-
-  const sorted = [...versions].sort((a, b) => b.version - a.version)
-
+/** Shows what one version changed compared with the version before it. */
+export function CriteriaVersionDetail({
+  version,
+  previous,
+}: {
+  version: CriteriaOut
+  previous: CriteriaOut | undefined
+}) {
   return (
-    <div style={{ marginTop: '24px' }}>
-      <button
-        onClick={() => setOpen((v) => !v)}
-        style={{
-          fontSize: '12px',
-          color: 'var(--color-text-secondary)',
-          cursor: 'pointer',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '6px',
-          background: 'none',
-          border: 'none',
-          padding: 0,
-          marginBottom: open ? '12px' : 0,
-        }}
-        onMouseEnter={(e) =>
-          (e.currentTarget.style.color = 'var(--color-text-primary)')
-        }
-        onMouseLeave={(e) =>
-          (e.currentTarget.style.color = 'var(--color-text-secondary)')
-        }
-      >
-        {open ? '▼' : '▶'} Version history
-      </button>
-      {open && (
-        <div>
-          {sorted.map((v) => (
-            <VersionRow key={v.id} criteria={v} />
-          ))}
-        </div>
+    <div>
+      <h2 className="text-lg font-semibold text-ink">
+        Version {version.version}
+        {version.superseded_at === null && (
+          <span className="ml-2 rounded-full bg-accent-soft-2 px-2 py-0.5 align-middle text-xs font-medium text-include-fg">
+            Active
+          </span>
+        )}
+      </h2>
+      <p className="text-[13px] text-text-2">
+        Saved {formatDate(version.created_at)}
+        {previous ? ` · changes compared with version ${previous.version}` : ' · the first version'}
+      </p>
+      <DiffGroup title="Include if all are true" previous={previous?.inclusion ?? []} current={version.inclusion} />
+      <DiffGroup title="Exclude if any is true" previous={previous?.exclusion ?? []} current={version.exclusion} />
+      {previous && version.uncertain_threshold !== previous.uncertain_threshold && (
+        <p className="mt-4 text-[13px] text-text-2">
+          Uncertain threshold changed from {Math.round(previous.uncertain_threshold * 100)}% to{' '}
+          {Math.round(version.uncertain_threshold * 100)}%.
+        </p>
       )}
     </div>
   )

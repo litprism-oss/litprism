@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/lib/api'
+import type { CriteriaCreate } from '@/lib/types'
 
 export function useCriteria(projectId: string) {
   return useQuery({
@@ -17,10 +18,19 @@ export function useCriteriaHistory(projectId: string) {
   })
 }
 
+export function useStaleCount(projectId: string) {
+  return useQuery({
+    queryKey: ['criteria', projectId, 'stale-count'],
+    queryFn: () => api.criteria.staleCount(projectId),
+    enabled: !!projectId,
+    retry: false,
+  })
+}
+
 export function useCreateCriteria(projectId: string) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (body: { inclusion: string[]; exclusion: string[] }) =>
+    mutationFn: (body: CriteriaCreate) =>
       api.criteria.create(projectId, body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['criteria', projectId] })
