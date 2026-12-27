@@ -14,6 +14,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
     func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -289,6 +290,11 @@ class ScreeningResult(Base):
         String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     exclusion_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Session 18.5: a model exclude picked for the human spot-check, and the human's verdict.
+    spotcheck: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    spotcheck_verdict: Mapped[str | None] = mapped_column(String, nullable=True)
 
     article: Mapped["Article"] = relationship(back_populates="screening_results")
     project: Mapped["Project"] = relationship(back_populates="screening_results")
@@ -315,6 +321,8 @@ class ScreeningRun(Base):
     resumed_at: Mapped[str | None] = mapped_column(DateTime(timezone=True), nullable=True)
     reviewer_name: Mapped[str | None] = mapped_column(Text, nullable=True)
     review_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    spotcheck_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
+    spotcheck_min: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     project: Mapped["Project"] = relationship(back_populates="screening_runs")
     criteria: Mapped["Criteria"] = relationship(back_populates="screening_runs")

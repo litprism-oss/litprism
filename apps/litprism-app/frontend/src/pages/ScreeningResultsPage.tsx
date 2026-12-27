@@ -8,6 +8,8 @@ import { usePrismaCounts } from '@/hooks/usePrisma'
 import { sortedReasons, reasonLabel } from '@/lib/exclusion'
 import type { ExclusionReason } from '@/lib/types'
 import { useAllScreeningResults, useOverrideDecision } from '@/hooks/useScreeningResults'
+import { useSpotcheckSummary, useSpotcheckVerdict } from '@/hooks/useSpotcheck'
+import { pct } from '@/lib/spotcheck'
 import { useCriteriaHistory } from '@/hooks/useCriteria'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { api } from '@/lib/api'
@@ -44,6 +46,8 @@ export function ScreeningResultsPage() {
 
   const { data: items, isLoading, error } = useAllScreeningResults(projectId, run?.id, !!runs)
   const override = useOverrideDecision(projectId)
+  const spotcheckMutation = useSpotcheckVerdict(projectId)
+  const { data: spot } = useSpotcheckSummary(projectId)
 
   const initialTab = params.get('tab') as ResultsTab | null
   const [tab, setTab] = useState<ResultsTab>(initialTab && TAB_ORDER.includes(initialTab) ? initialTab : 'review')
@@ -55,6 +59,11 @@ export function ScreeningResultsPage() {
   const searchRef = useRef<HTMLInputElement>(null)
 
   const counts = useMemo(() => countTabs(items ?? []), [items])
+  // The spot-check sample of this run: the tab shows "checked / sample".
+  const sample = useMemo(() => (items ?? []).filter((a) => a.screening_result?.spotcheck), [items])
+  const checked = sample.filter((a) => a.screening_result?.spotcheck_verdict).length
+  const tabs = TAB_ORDER.filter((t) => t !== 'spotcheck' || sample.length > 0)
+  const spotchecking = tab === 'spotcheck'
   const list = useMemo(() => filterAndSort(items ?? [], tab, query, sort), [items, tab, query, sort])
   // On desktop something is always selected; on a phone the list is shown until the user picks.
   const selected = list.find((a) => a.id === selectedId) ?? (isMobile ? undefined : list[0])
@@ -102,17 +111,33 @@ export function ScreeningResultsPage() {
     )
   }
 
+  function verdict(v: 'confirmed' | 'overturned', note: string) {
+    if (!selected || spotcheckMutation.isPending) return
+    const idx = list.findIndex((a) => a.id === selected.id)
+    const next = list[idx + 1] ?? list[idx - 1]
+    spotcheckMutation.mutate(
+      { articleId: selected.id, verdict: v, note: note || undefined },
+      {
+        onSuccess: () => {
+          toast.success(v === 'confirmed' ? 'Exclusion confirmed.' : 'Moved to include.')
+          setSelectedId(isMobile ? null : (next?.id ?? null))
+        },
+        onError: (e) => toast.error(`${e.message}. Your check was not saved.`),
+      },
+    )
+  }
+
   // Keyboard shortcuts, active only on this page and never while typing.
-  const keys = useRef({ list, selected, decide })
+  const keys = useRef({ list, selected, decide, verdict, spotchecking })
   useEffect(() => {
-    keys.current = { list, selected, decide }
+    keys.current = { list, selected, decide, verdict, spotchecking }
   })
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.metaKey || e.ctrlKey || e.altKey) return
       const el = e.target as HTMLElement | null
       if (el?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
-      const { list, selected, decide } = keys.current
+      const { list, selected, decide, verdict, spotchecking } = keys.current
       const i = selected ? list.findIndex((a) => a.id === selected.id) : -1
       const k = e.key.toLowerCase()
       if (k === '/') {
@@ -120,9 +145,15 @@ export function ScreeningResultsPage() {
         searchRef.current?.focus()
       } else if (k === 'j' && list.length) setSelectedId(list[Math.min(i + 1, list.length - 1)].id)
       else if (k === 'k' && list.length) setSelectedId(list[Math.max(i - 1, 0)].id)
-      else if (k === 'i' && selected) decide('include', '')
-      else if (k === 'e' && selected) decide('exclude', '')
-      else if (k === 'f' && selected) decide('uncertain', '')
+      else if (k === 'i' && selected) {
+        if (spotchecking) verdict('overturned', '')
+        else decide('include', '')
+      }
+      else if (k === 'e' && selected) {
+        if (spotchecking) verdict('confirmed', '')
+        else decide('exclude', '')
+      }
+      else if (k === 'f' && selected && !spotchecking) decide('uncertain', '')
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -191,7 +222,7 @@ export function ScreeningResultsPage() {
       {run?.stage === 'fulltext' && <ReasonsSoFar projectId={projectId} />}
 
       <div role="tablist" aria-label="Results" className="mb-4 flex gap-1 overflow-x-auto border-b border-line">
-        {TAB_ORDER.map((t) => (
+        {tabs.map((t) => (
           <button
             key={t}
             role="tab"
@@ -207,7 +238,7 @@ export function ScreeningResultsPage() {
             onKeyDown={(e) => {
               const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
               if (!d) return
-              const next = TAB_ORDER[(TAB_ORDER.indexOf(t) + d + TAB_ORDER.length) % TAB_ORDER.length]
+              const next = tabs[(tabs.indexOf(t) + d + tabs.length) % tabs.length]
               setTab(next)
               setSelectedId(null)
               document.getElementById(`tab-${next}`)?.focus()
@@ -218,7 +249,9 @@ export function ScreeningResultsPage() {
             )}
           >
             {TAB_LABELS[t]}{' '}
-            <span className="tabular-nums">({(counts[t] ?? 0).toLocaleString()})</span>
+            <span className="tabular-nums">
+              ({t === 'spotcheck' ? `${checked.toLocaleString()} / ${sample.length.toLocaleString()}` : (counts[t] ?? 0).toLocaleString()})
+            </span>
           </button>
         ))}
       </div>
@@ -228,6 +261,24 @@ export function ScreeningResultsPage() {
           <p className="mb-3 text-[13px] text-text-2">
             The model was unsure about these. They are kept, not excluded, until you decide.
           </p>
+        )}
+        {spotchecking && (
+          <div className="mb-4">
+            <Banner tone="info" title={`Spot-check: ${checked.toLocaleString()} of ${sample.length.toLocaleString()} checked`}>
+              A random sample of what the model excluded. Open each one and confirm the exclusion, or
+              move it to include if the model got it wrong.
+              {spot?.checked ? ` So far ${spot.overturned.toLocaleString()} of ${spot.checked.toLocaleString()} were wrong (${pct(spot.estimated_miss_rate)}).` : ''}
+            </Banner>
+            {spot?.advice === 'expand_sample' && (
+              <div className="mt-3">
+                <Banner tone="warning" title="The model may be missing too many">
+                  {pct(spot.estimated_miss_rate)} of the checked excludes were wrong. Consider checking more
+                  of the excluded articles in the Exclude tab, or tightening your criteria and screening
+                  again.
+                </Banner>
+              </div>
+            )}
+          </div>
         )}
         {tab === 'error' && counts.error > 0 && (
           <div className="mb-4">
@@ -252,7 +303,7 @@ export function ScreeningResultsPage() {
             {error.message}. Your decisions are safe. Reload the page to try again.
           </Banner>
         ) : isMobile && selected ? (
-          <ResultDetail key={selected.id} article={selected} pending={override.isPending} onDecide={decide} excluding={excluding} onExcludingChange={setExcluding} onBack={() => setSelectedId(null)} />
+          <ResultDetail key={selected.id} article={selected} pending={override.isPending || spotcheckMutation.isPending} onDecide={decide} onSpotcheck={spotchecking ? verdict : undefined} excluding={excluding} onExcludingChange={setExcluding} onBack={() => setSelectedId(null)} />
         ) : (
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
             <section aria-label="Articles">
@@ -273,8 +324,8 @@ export function ScreeningResultsPage() {
               {list.length === 0 ? (
                 <EmptyState
                   icon={SearchX}
-                  title={query ? 'No titles match your search' : tab === 'review' ? 'Nothing left to review' : 'Nothing here'}
-                  description={query ? 'Try fewer words.' : tab === 'review' ? 'Every uncertain article has a decision. Well done.' : 'No articles have this decision.'}
+                  title={query ? 'No titles match your search' : tab === 'review' ? 'Nothing left to review' : spotchecking ? 'Spot-check done' : 'Nothing here'}
+                  description={query ? 'Try fewer words.' : tab === 'review' ? 'Every uncertain article has a decision. Well done.' : spotchecking ? 'Every article in the sample has been checked.' : 'No articles have this decision.'}
                 />
               ) : (
                 <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
@@ -304,7 +355,7 @@ export function ScreeningResultsPage() {
             {!isMobile && (
               <div className="min-w-0">
                 {selected ? (
-                  <ResultDetail key={selected.id} article={selected} pending={override.isPending} onDecide={decide} excluding={excluding} onExcludingChange={setExcluding} />
+                  <ResultDetail key={selected.id} article={selected} pending={override.isPending || spotcheckMutation.isPending} onDecide={decide} onSpotcheck={spotchecking ? verdict : undefined} excluding={excluding} onExcludingChange={setExcluding} />
                 ) : (
                   <p className="rounded-xl border border-dashed border-line-strong p-6 text-center text-text-2">Pick an article to see the evidence.</p>
                 )}

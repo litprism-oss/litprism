@@ -1,6 +1,6 @@
 import type { ArticleWithResult } from '@/lib/types'
 
-export type ResultsTab = 'review' | 'include' | 'exclude' | 'overridden' | 'error'
+export type ResultsTab = 'review' | 'include' | 'exclude' | 'overridden' | 'error' | 'spotcheck'
 
 export const TAB_LABELS: Record<ResultsTab, string> = {
   review: 'To review',
@@ -8,9 +8,10 @@ export const TAB_LABELS: Record<ResultsTab, string> = {
   exclude: 'Exclude',
   overridden: 'Overridden',
   error: 'Errors',
+  spotcheck: 'Spot-check',
 }
 
-export const TAB_ORDER: ResultsTab[] = ['review', 'include', 'exclude', 'overridden', 'error']
+export const TAB_ORDER: ResultsTab[] = ['review', 'include', 'exclude', 'spotcheck', 'overridden', 'error']
 
 export function inTab(a: ArticleWithResult, tab: ResultsTab): boolean {
   const r = a.screening_result
@@ -26,11 +27,14 @@ export function inTab(a: ArticleWithResult, tab: ResultsTab): boolean {
       return r.human_override
     case 'error':
       return r.decision === 'error'
+    case 'spotcheck':
+      // The sample still to check; checked ones leave the list (and count in the tab chip).
+      return r.spotcheck && r.spotcheck_verdict === null
   }
 }
 
 export function countTabs(items: ArticleWithResult[]): Record<ResultsTab, number> {
-  const out = { review: 0, include: 0, exclude: 0, overridden: 0, error: 0 }
+  const out = { review: 0, include: 0, exclude: 0, overridden: 0, error: 0, spotcheck: 0 }
   for (const a of items) for (const t of TAB_ORDER) if (inTab(a, t)) out[t]++
   return out
 }

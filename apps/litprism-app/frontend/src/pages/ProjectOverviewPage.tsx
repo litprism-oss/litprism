@@ -6,6 +6,7 @@ import { useWorkflow } from '@/hooks/useWorkflow'
 import { useScreeningResults } from '@/hooks/useScreeningResults'
 import { useScreeningRuns } from '@/hooks/useScreening'
 import { usePrismaCounts } from '@/hooks/usePrisma'
+import { useSpotcheckSummary } from '@/hooks/useSpotcheck'
 import { nextAction, type NextActionKey } from '@/lib/nextAction'
 import { PageHeader } from '@/components/common/PageHeader'
 import { StatCard } from '@/components/common/StatCard'
@@ -55,6 +56,7 @@ export function ProjectOverviewPage() {
   const { input } = useWorkflow(projectId)
   const { data: prisma } = usePrismaCounts(projectId)
   const { data: runs } = useScreeningRuns(projectId)
+  const { data: spot } = useSpotcheckSummary(projectId)
 
   const screenedCount = project?.screened_count ?? 0
   const { data: uncertainData } = useScreeningResults(projectId, {
@@ -216,6 +218,30 @@ export function ProjectOverviewPage() {
               ? `. ${run.error_count.toLocaleString()} could not be read and will be retried.`
               : ''}
           </p>
+        </section>
+      )}
+
+      {spot?.enabled && spot.sample_size > 0 && (
+        <section aria-labelledby="share-heading" className="mb-6 rounded-xl border border-line bg-surface p-5">
+          <h2 id="share-heading" className="mb-1 text-base font-semibold text-ink">
+            Your share of the work
+          </h2>
+          <p className="mb-3 text-[13px] text-text-2">
+            You check a random sample of what the model excluded. You have checked{' '}
+            <strong className="text-ink tabular-nums">
+              {spot.checked.toLocaleString()} of {spot.sample_size.toLocaleString()}
+            </strong>
+            {spot.overturned > 0 && ` and moved ${spot.overturned.toLocaleString()} to include`}.
+          </p>
+          <ProgressBar
+            value={(spot.checked / spot.sample_size) * 100}
+            label="Spot-check progress"
+          />
+          {spot.checked < spot.sample_size && (
+            <Button asChild variant="outline" className="mt-3 min-h-11">
+              <Link to={`/projects/${project.id}/screening/results?tab=spotcheck`}>Continue spot-check</Link>
+            </Button>
+          )}
         </section>
       )}
 

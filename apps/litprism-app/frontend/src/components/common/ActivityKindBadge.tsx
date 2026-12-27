@@ -15,6 +15,7 @@ const LABELS: Record<string, string> = {
   'decision.overridden': 'Override',
   'fulltext.retrieved': 'Full text',
   'fulltext.status_changed': 'Full text',
+  'spotcheck.confirmed': 'Spot-check',
   'export.downloaded': 'Export',
   'calibration.started': 'Calibrate',
   'calibration.completed': 'Calibrate',

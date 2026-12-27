@@ -77,6 +77,7 @@ async def _dispatch_unscreened(screening_run_id: str) -> None:
             run.status = "completed"
             run.completed_at = datetime.now(UTC)
             await db.commit()
+            await _assign_spotcheck(db, run)
             await _record_finished(db, run)
             await _publish_complete(db, run)
             return
@@ -312,6 +313,46 @@ def _publish_progress(
     )
 
 
+async def _assign_spotcheck(db: AsyncSession, run) -> None:
+    """Pick the random sample of this run's model excludes for the human spot-check.
+
+    Idempotent (a re-dispatched task never re-draws) and never raises: the run is already
+    completed, and a missing sample can be spotted from the summary.
+    """
+    run_id = run.id
+    try:
+        from db.models import ScreeningResult, ScreeningRun
+        from services.spotcheck import select_sample
+        from sqlalchemy import func, select
+
+        run = await db.get(ScreeningRun, run_id)
+        if run.stage != "abstract" or not run.spotcheck_rate:
+            return
+        already = await db.scalar(
+            select(func.count()).where(
+                ScreeningResult.screening_run_id == run_id, ScreeningResult.spotcheck.is_(True)
+            )
+        )
+        if already:
+            return
+        rows = (
+            await db.scalars(
+                select(ScreeningResult)
+                .where(ScreeningResult.screening_run_id == run_id)
+                .where(ScreeningResult.decision == "exclude")
+                .where(ScreeningResult.human_override.is_(False))
+            )
+        ).all()
+        by_article = {r.article_id: r for r in rows}
+        for article_id in select_sample(
+            run_id, list(by_article), run.spotcheck_rate, run.spotcheck_min
+        ):
+            by_article[article_id].spotcheck = True
+        await db.commit()
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not pick the spot-check sample of run %s", run_id, exc_info=True)
+
+
 async def _record_finished(db: AsyncSession, run) -> None:
     """Write the run's completed (or failed) event to the activity log. Never raises."""
     run_id = run.id
@@ -396,6 +437,7 @@ async def _maybe_complete_run(
         run.status = "completed"
         run.completed_at = datetime.now(UTC)
         await db.commit()
+        await _assign_spotcheck(db, run)
         await _record_finished(db, run)
         await _publish_complete(db, run)
 

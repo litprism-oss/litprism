@@ -250,6 +250,8 @@ export interface ScreeningRunOut {
   reviewer_name: string | null
   review_notes: string | null
   included_count: number | null
+  spotcheck_rate: number | null
+  spotcheck_min: number | null
   started_at: string | null
   completed_at: string | null
   resumed_at: string | null
@@ -277,6 +279,33 @@ export interface ScreeningRunCreate {
   stage?: 'abstract' | 'fulltext'
   chunk_size?: number
   concurrency?: number
+  /** Share of the model's excludes a human will check. Omit for the review type's default; 0 = off. */
+  spotcheck_rate?: number
+  spotcheck_min?: number
+}
+
+export type SpotcheckVerdict = 'confirmed' | 'overturned'
+
+export interface SpotcheckVerdictRequest {
+  verdict: SpotcheckVerdict
+  decision?: 'include' | 'uncertain'
+  note?: string
+}
+
+export interface SpotcheckSummaryOut {
+  enabled: boolean
+  run_id: string | null
+  rate: number | null
+  minimum: number | null
+  excluded_total: number
+  sample_size: number
+  checked: number
+  confirmed: number
+  overturned: number
+  estimated_miss_rate: number | null
+  ci_low: number | null
+  ci_high: number | null
+  advice: 'expand_sample' | null
 }
 
 export type ScreeningProgressEvent =
@@ -338,6 +367,8 @@ export interface ScreeningResultOut {
   criteria_version: number | null
   exclusion_reason: ExclusionReason | null
   suggested_reason: ExclusionReason | null
+  spotcheck: boolean
+  spotcheck_verdict: SpotcheckVerdict | null
 }
 
 export interface ArticleWithResult extends ArticleOut {

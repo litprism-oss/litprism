@@ -24,6 +24,8 @@ import type {
   ScreeningRunCreate,
   ScreeningPreviewResult,
   ScreeningResultOut,
+  SpotcheckSummaryOut,
+  SpotcheckVerdictRequest,
   ScreeningDecision,
   EnrichmentStatusOut,
   FulltextScreeningEligibilityOut,
@@ -272,9 +274,16 @@ export const api = {
   screeningResults: {
     list: (
       projectId: string,
-      params?: { run_id?: string; decision?: ScreeningDecision; page?: number; page_size?: number },
+      params?: {
+        run_id?: string
+        decision?: ScreeningDecision
+        spotcheck?: 'pending' | 'done'
+        page?: number
+        page_size?: number
+      },
     ) => {
       const qs = new URLSearchParams()
+      if (params?.spotcheck) qs.set('spotcheck', params.spotcheck)
       if (params?.run_id) qs.set('run_id', params.run_id)
       if (params?.decision) qs.set('decision', params.decision)
       if (params?.page) qs.set('page', String(params.page))
@@ -283,6 +292,13 @@ export const api = {
         `/projects/${projectId}/screening/results${qs.toString() ? '?' + qs : ''}`,
       )
     },
+    spotcheckSummary: (projectId: string) =>
+      request<SpotcheckSummaryOut>(`/projects/${projectId}/screening/spotcheck-summary`),
+    spotcheck: (projectId: string, articleId: string, body: SpotcheckVerdictRequest) =>
+      request<ScreeningResultOut>(`/projects/${projectId}/screening/${articleId}/spotcheck`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
     override: (
       projectId: string,
       articleId: string,

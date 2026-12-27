@@ -523,6 +523,8 @@ PROJECT_ROUTES = [
     ("DELETE", "/screening/runs/r1"),
     ("GET", "/screening/results"),
     ("POST", "/screening/a1/override"),
+    ("POST", "/screening/a1/spotcheck"),
+    ("GET", "/screening/spotcheck-summary"),
     ("GET", "/screening/fulltext-eligibility"),
     ("POST", "/screening/fulltext-run"),
     ("POST", "/upload"),
