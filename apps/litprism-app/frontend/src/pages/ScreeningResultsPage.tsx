@@ -44,7 +44,9 @@ export function ScreeningResultsPage() {
         .sort((a, b) => b.created_at.localeCompare(a.created_at))[0]
   const version = history?.find((c) => c.id === run?.criteria_id)?.version
 
-  const { data: items, isLoading, error } = useAllScreeningResults(projectId, run?.id, !!runs)
+  const { data: loaded, isLoading, error } = useAllScreeningResults(projectId, run?.id, !!runs)
+  const items = loaded?.items
+  const incomplete = loaded !== undefined && loaded.items.length < loaded.total
   const override = useOverrideDecision(projectId)
   const spotcheckMutation = useSpotcheckVerdict(projectId)
   const { data: spot } = useSpotcheckSummary(projectId)
@@ -99,7 +101,13 @@ export function ScreeningResultsPage() {
     const idx = list.findIndex((a) => a.id === selected.id)
     const next = list[idx + 1] ?? list[idx - 1]
     override.mutate(
-      { articleId: selected.id, decision, note: note || undefined, exclusionReason },
+      {
+        articleId: selected.id,
+        resultId: selected.screening_result?.id,
+        decision,
+        note: note || undefined,
+        exclusionReason,
+      },
       {
         onSuccess: () => {
           toast.success(`Marked as ${decision === 'uncertain' ? 'needs full text' : decision}.`)
@@ -215,6 +223,15 @@ export function ScreeningResultsPage() {
           >
             {screened.toLocaleString()} of {run.total_articles.toLocaleString()} articles have a decision.
             The rest have none yet and are not excluded.
+          </Banner>
+        </div>
+      )}
+
+      {incomplete && loaded && (
+        <div className="mb-4">
+          <Banner tone="warning" title="Not every result is shown">
+            Showing the first {loaded.items.length.toLocaleString()} of {loaded.total.toLocaleString()}; counts
+            may be incomplete. Export the results for the full list.
           </Banner>
         </div>
       )}

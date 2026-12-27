@@ -78,8 +78,8 @@ async def _dispatch_unscreened(screening_run_id: str) -> None:
             run.completed_at = datetime.now(UTC)
             await db.commit()
             await _assign_spotcheck(db, run)
-            await _record_finished(db, run)
             await _publish_complete(db, run)
+            await _record_finished(db, run)
             return
 
         now = datetime.now(UTC)
@@ -357,11 +357,24 @@ async def _record_finished(db: AsyncSession, run) -> None:
     """Write the run's completed (or failed) event to the activity log. Never raises."""
     run_id = run.id
     try:
-        from db.models import ScreeningRun
+        from db.models import ActivityEvent, ScreeningRun
         from services import activity
+        from sqlalchemy import select
 
         await db.refresh(run)
         run = await db.get(ScreeningRun, run_id)
+        # Idempotent: concurrent chunks and re-dispatched tasks both reach this point.
+        existing = await db.scalar(
+            select(ActivityEvent.id)
+            .where(
+                ActivityEvent.project_id == run.project_id,
+                ActivityEvent.kind.in_([activity.SCREENING_COMPLETED, activity.SCREENING_FAILED]),
+                ActivityEvent.detail["run_id"].as_string() == run_id,
+            )
+            .limit(1)
+        )
+        if existing is not None:
+            return
         total = run.screened_count or 0
         errors = run.error_count or 0
         stage = "full-text" if run.stage == "fulltext" else "title and abstract"
@@ -382,6 +395,7 @@ async def _record_finished(db: AsyncSession, run) -> None:
         await db.commit()
     except Exception:  # noqa: BLE001
         logger.warning("Could not record completion of run %s", run_id, exc_info=True)
+        await db.rollback()  # leave the session usable for whatever runs next
 
 
 async def _publish_complete(db: AsyncSession, run) -> None:
@@ -423,6 +437,7 @@ async def _maybe_complete_run(
 
     from db.models import ScreeningRun
     from services.screening import get_fulltext_eligible_articles, get_unscreened_articles
+    from sqlalchemy import update
 
     if stage == "fulltext":
         remaining = await get_fulltext_eligible_articles(project_id, db, criteria_id=criteria_id)
@@ -432,14 +447,20 @@ async def _maybe_complete_run(
     if remaining:
         return
 
+    # Atomic transition: of several chunks finishing together, only one flips running → completed.
+    flipped = await db.execute(
+        update(ScreeningRun)
+        .where(ScreeningRun.id == run_id, ScreeningRun.status == "running")
+        .values(status="completed", completed_at=datetime.now(UTC))
+    )
+    await db.commit()
+    db.expire_all()
     run = await db.get(ScreeningRun, run_id)
-    if run and run.status == "running":
-        run.status = "completed"
-        run.completed_at = datetime.now(UTC)
-        await db.commit()
+    if run and flipped.rowcount == 1:
         await _assign_spotcheck(db, run)
-        await _record_finished(db, run)
+        # Tell the browser first: the activity log is secondary and must never hold it back.
         await _publish_complete(db, run)
+        await _record_finished(db, run)
 
 
 # ~15k tokens; keeps a single paper from blowing the model's context window.

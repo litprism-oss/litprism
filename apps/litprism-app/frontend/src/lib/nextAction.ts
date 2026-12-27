@@ -42,7 +42,7 @@ export function nextAction(input: NextActionInput): NextAction {
   if (uncertain > 0) {
     return { key: 'uncertain', label: `Review ${uncertain.toLocaleString()} uncertain`, path: `${base}/screening/results` }
   }
-  if (f.includedAtAbstract > 0 && !f.fulltextComplete) {
+  if (f.fulltextCandidates > 0 && !f.fulltextComplete) {
     return { key: 'fulltext', label: 'Get full texts', path: `${base}/fulltext` }
   }
   return { key: 'report', label: 'View PRISMA flow', path: `${base}/prisma` }

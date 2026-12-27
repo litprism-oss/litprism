@@ -59,6 +59,7 @@ async def test_readiness_flips_as_data_changes(client, db, project_id, criteria_
         "uncertain_decided",
         "spotcheck_complete",
         "fulltext_retrieved",
+        "fulltext_decided",
         "fulltext_reasons",
         "no_stale_results",
         "upload_details",

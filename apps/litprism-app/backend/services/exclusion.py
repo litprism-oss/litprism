@@ -7,6 +7,8 @@ from enums import ExclusionReason
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from services.screening import fulltext_candidates_stmt
+
 NOT_RETRIEVABLE = "not_retrievable"
 UNSPECIFIED = "unspecified"
 
@@ -52,23 +54,20 @@ def suggest_reason(criteria_hits: Iterable[dict] | None) -> str | None:
 async def fulltext_reason_counts(
     project_id: str, criteria_id: str | None, db: AsyncSession
 ) -> tuple[int, int, dict[str, int]]:
-    """(reports_sought, reports_not_retrieved, excluded_by_reason) for the active criteria."""
+    """(reports_sought, reports_not_retrieved, excluded_by_reason) for the active criteria.
+
+    reports_sought = fulltext assessed + not retrieved + awaiting a full-text decision.
+    """
     sought = not_retrieved = 0
     by_reason: dict[str, int] = {}
     if criteria_id is None:
         return sought, not_retrieved, by_reason
 
-    # Reports sought: every article routed to full text (uncertain at the abstract stage).
-    # An article can be uncertain under several criteria versions: count it once.
+    # Reports sought: every article that passed abstract screening under the active criteria
+    # (effective decision include or uncertain), counted once. Not retrievable counts on its own.
+    candidates = fulltext_candidates_stmt(project_id, criteria_id).subquery()
     rows = await db.execute(
-        select(Article.fulltext_status, func.count(Article.id.distinct()))
-        .join(ScreeningResult, ScreeningResult.article_id == Article.id)
-        .where(
-            Article.project_id == project_id,
-            ScreeningResult.stage == "abstract",
-            ScreeningResult.decision == "uncertain",
-        )
-        .group_by(Article.fulltext_status)
+        select(candidates.c.fulltext_status, func.count()).group_by(candidates.c.fulltext_status)
     )
     for status, n in rows.all():
         sought += n
@@ -101,4 +100,28 @@ async def fulltext_reason_counts(
     return sought, not_retrieved, by_reason
 
 
-__all__ = ["fulltext_reason_counts", "suggest_reason"]
+async def awaiting_fulltext_count(
+    project_id: str, criteria_id: str | None, db: AsyncSession
+) -> int:
+    """Candidates still without a full-text decision (not counting not-retrievable reports)."""
+    if criteria_id is None:
+        return 0
+    assessed = (
+        select(ScreeningResult.id)
+        .where(
+            ScreeningResult.article_id == Article.id,
+            ScreeningResult.criteria_id == criteria_id,
+            ScreeningResult.stage == "fulltext",
+            ScreeningResult.decision != "error",
+        )
+        .correlate(Article)
+        .exists()
+    )
+    candidates = fulltext_candidates_stmt(project_id, criteria_id).where(
+        ~assessed,
+        or_(Article.fulltext_status.is_(None), Article.fulltext_status != NOT_RETRIEVABLE),
+    )
+    return await db.scalar(select(func.count()).select_from(candidates.subquery())) or 0
+
+
+__all__ = ["awaiting_fulltext_count", "fulltext_reason_counts", "suggest_reason"]

@@ -112,7 +112,7 @@ export function ProjectOverviewPage() {
     },
     fulltext: {
       title: 'Get the full texts',
-      body: 'Retrieve the full text of the articles kept at abstract screening, then screen them.',
+      body: 'Retrieve the full text of every article that passed abstract screening (included and uncertain), then screen them.',
     },
     report: {
       title: 'Screening is complete',

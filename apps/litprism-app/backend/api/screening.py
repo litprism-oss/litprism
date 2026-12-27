@@ -14,7 +14,7 @@ from litprism.screen.screener import Screener
 from services import activity, spotcheck
 from services.exclusion import suggest_reason
 from services.label_check import compare, parse_labels
-from services.screening import get_fulltext_eligible_articles
+from services.screening import fulltext_candidates_stmt, get_fulltext_eligible_articles
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tasks.screening import screen_coordinator
@@ -58,7 +58,7 @@ async def screening_preview(
 
     # 2. Build screen-package Criteria
     criteria = Criteria(
-        review_type=ScreenReviewType(project.review_type),
+        review_type=to_screen_review_type(project.review_type),
         inclusion=body.criteria.inclusion,
         exclusion=body.criteria.exclusion,
     )
@@ -113,6 +113,11 @@ async def screening_preview(
 # ---------------------------------------------------------------------------
 # Screening run routes
 # ---------------------------------------------------------------------------
+
+
+def to_screen_review_type(review_type: str) -> ScreenReviewType:
+    """The one place a project's review type becomes the screen package's `ReviewType`."""
+    return ScreenReviewType(review_type)
 
 
 def _spotcheck_settings(review_type: str, body: ScreeningRunCreate) -> tuple[float, int]:
@@ -423,6 +428,7 @@ def _result_to_out(
 ) -> ScreeningResultOut:
     hits = [CriteriaHitOut(**h) for h in (sr.criteria_hits or [])]
     return ScreeningResultOut(
+        id=sr.id,
         article_id=sr.article_id,
         decision=_effective_decision(sr),
         confidence=sr.confidence,
@@ -457,6 +463,7 @@ async def list_screening_results(
     run_id: str | None = Query(default=None),
     decision: str | None = Query(default=None),
     spotcheck: Literal["pending", "done"] | None = Query(default=None),
+    fulltext_candidate: bool = Query(default=False),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
 ) -> ArticleWithResultListOut:
@@ -517,6 +524,12 @@ async def list_screening_results(
             else_=ScreeningResult.decision,
         )
         base_q = base_q.where(effective == decision)
+
+    if fulltext_candidate:
+        # Articles that go to full text: abstract include or uncertain under the active criteria.
+        active = await _get_active_criteria(project_id, db)
+        candidates = fulltext_candidates_stmt(project_id, active.id if active else None)
+        base_q = base_q.where(Article.id.in_(candidates.with_only_columns(Article.id)))
 
     if spotcheck == "pending":
         base_q = base_q.where(
@@ -665,20 +678,24 @@ async def override_screening_decision(
     db: DB,
     user: CurrentUser,
 ) -> ScreeningResultOut:
-    """Apply a human override to the latest screening result for an article."""
+    """Apply a human override to one screening result of an article (see HumanOverrideRequest)."""
     project = await db.get(Project, project_id)
     if project is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
 
-    sr = (
-        await db.scalars(
-            select(ScreeningResult)
-            .where(ScreeningResult.project_id == project_id)
-            .where(ScreeningResult.article_id == article_id)
-            .order_by(ScreeningResult.screened_at.desc())
-            .limit(1)
-        )
-    ).first()
+    stmt = (
+        select(ScreeningResult)
+        .where(ScreeningResult.project_id == project_id)
+        .where(ScreeningResult.article_id == article_id)
+    )
+    if body.result_id is not None:
+        stmt = stmt.where(ScreeningResult.id == body.result_id)
+    elif body.stage is not None:
+        stmt = stmt.where(ScreeningResult.stage == body.stage)
+    else:
+        # Old clients: the abstract result when there is one, else the newest result.
+        stmt = stmt.order_by((ScreeningResult.stage == "abstract").desc())
+    sr = (await db.scalars(stmt.order_by(ScreeningResult.screened_at.desc()).limit(1))).first()
 
     if sr is None:
         raise HTTPException(
@@ -721,33 +738,41 @@ async def _fulltext_eligibility_counts(
     project_id: str, db: AsyncSession
 ) -> FulltextScreeningEligibilityOut:
     """
-    Count uncertain articles (from abstract screening) broken down by
-    full-text retrieval status.
+    Count full-text candidates (effective abstract decision include or uncertain under the
+    active criteria), broken down by retrieval status, plus how many already have a
+    full-text result.
     """
+    criteria = await _get_active_criteria(project_id, db)
+    candidates = fulltext_candidates_stmt(project_id, criteria.id if criteria else None).subquery()
     rows = (
         await db.execute(
-            # An article can be uncertain under several criteria versions — count it once.
-            select(Article.fulltext_status, func.count(Article.id.distinct()).label("n"))
-            .join(ScreeningResult, ScreeningResult.article_id == Article.id)
-            .where(
-                Article.project_id == project_id,
-                ScreeningResult.decision == "uncertain",
-                ScreeningResult.stage == "abstract",
+            select(candidates.c.fulltext_status, func.count()).group_by(
+                candidates.c.fulltext_status
             )
-            .group_by(Article.fulltext_status)
         )
     ).all()
-
-    counts: dict[str | None, int] = {r.fulltext_status: r.n for r in rows}
+    counts: dict[str | None, int] = {status: n for status, n in rows}
     retrieved = counts.get("retrieved", 0)
-    unavailable = counts.get("unavailable", 0)
-    uncertain_total = sum(counts.values())
-
+    assessed = 0
+    if criteria is not None:
+        assessed = (
+            await db.scalar(
+                select(func.count(ScreeningResult.article_id.distinct())).where(
+                    ScreeningResult.project_id == project_id,
+                    ScreeningResult.criteria_id == criteria.id,
+                    ScreeningResult.stage == "fulltext",
+                    ScreeningResult.decision != "error",
+                    ScreeningResult.article_id.in_(select(candidates.c.id)),
+                )
+            )
+            or 0
+        )
     return FulltextScreeningEligibilityOut(
         eligible=retrieved,
-        uncertain_total=uncertain_total,
+        candidates_total=sum(counts.values()),
         retrieved=retrieved,
-        unavailable=unavailable,
+        unavailable=counts.get("unavailable", 0),
+        assessed=assessed,
     )
 
 
@@ -779,8 +804,8 @@ async def start_fulltext_screening(
     user: CurrentUser,
 ) -> ScreeningRunOut:
     """
-    Start a full-text screening run targeting uncertain articles that have
-    retrieved full text available.
+    Start a full-text screening run for full-text candidates (abstract include or uncertain)
+    that have retrieved full text available.
     """
     project = await db.get(Project, project_id)
     if project is None:

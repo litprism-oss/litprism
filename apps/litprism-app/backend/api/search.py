@@ -32,6 +32,7 @@ from services import activity
 from services.auth import AuthError, authenticate_token, owns_project
 from services.pipeline import run_search
 from services.query_translator import QueryTranslator
+from services.screening import active_criteria_id
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -467,7 +468,8 @@ async def list_project_articles(
     page_size: int = Query(50, ge=1, le=200),
 ) -> ArticleListOut:
     filters = [Article.project_id == project_id]
-    filters.extend(_view_filters(project_id, view))
+    active_id = await active_criteria_id(project_id, db)
+    filters.extend(_view_filters(project_id, view, active_id))
     if q and q.strip():
         like = f"%{q.strip().lower()}%"
         filters.append(
@@ -536,7 +538,7 @@ async def list_project_articles(
         .all()
     )
 
-    decisions = await _latest_decisions(db, [a.id for a in items])
+    decisions = await _latest_decisions(db, [a.id for a in items], active_id)
     out_items = []
     for a in items:
         out = ArticleOut.model_validate(a)
@@ -546,24 +548,37 @@ async def list_project_articles(
     return ArticleListOut(items=out_items, total=total, page=page, page_size=page_size)
 
 
-def _view_filters(project_id: str, view: str) -> list[Any]:
+def _view_filters(project_id: str, view: str, criteria_id: str | None) -> list[Any]:
     """Extra WHERE clauses for the article tabs (kept = every article still in the project)."""
     if view == "no_abstract":
         return [Article.abstract.is_(None) | (func.trim(Article.abstract) == "")]
     if view == "not_screened":
+        # Same meaning as get_unscreened_articles(): no result under the active criteria,
+        # and an error tombstone does not count as screened. No criteria: nothing is screened.
+        if criteria_id is None:
+            return []
         screened = select(ScreeningResult.article_id).where(
-            ScreeningResult.project_id == project_id
+            ScreeningResult.project_id == project_id,
+            ScreeningResult.criteria_id == criteria_id,
+            ScreeningResult.decision != "error",
         )
         return [Article.id.not_in(screened)]
     return []
 
 
-async def _latest_decisions(db: AsyncSession, article_ids: list[str]) -> dict[str, str]:
-    if not article_ids:
+async def _latest_decisions(
+    db: AsyncSession, article_ids: list[str], criteria_id: str | None
+) -> dict[str, str]:
+    """Latest decision per article under the active criteria; none without criteria."""
+    if not article_ids or criteria_id is None:
         return {}
     rows = await db.execute(
         select(ScreeningResult)
-        .where(ScreeningResult.article_id.in_(article_ids))
+        .where(
+            ScreeningResult.article_id.in_(article_ids),
+            ScreeningResult.criteria_id == criteria_id,
+            ScreeningResult.decision != "error",
+        )
         .order_by(ScreeningResult.screened_at)
     )
     out: dict[str, str] = {}
@@ -576,9 +591,11 @@ async def _latest_decisions(db: AsyncSession, article_ids: list[str]) -> dict[st
 
 @router.get("/projects/{project_id}/articles/counts", response_model=ArticleCountsOut)
 async def article_counts(project_id: str, db: DB) -> ArticleCountsOut:
+    active_id = await active_criteria_id(project_id, db)
+
     async def count(view: str) -> int:
         stmt = select(func.count(Article.id)).where(
-            Article.project_id == project_id, *_view_filters(project_id, view)
+            Article.project_id == project_id, *_view_filters(project_id, view, active_id)
         )
         return (await db.execute(stmt)).scalar_one()
 

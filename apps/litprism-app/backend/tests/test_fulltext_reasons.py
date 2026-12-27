@@ -76,7 +76,8 @@ async def _ft_article(db, project_id, criteria_id, *, decision="exclude", status
 async def test_fulltext_exclude_without_reason_is_422(client, db, project_id, criteria_id):
     a = await _ft_article(db, project_id, criteria_id, decision="include")
     resp = await client.post(
-        f"/projects/{project_id}/screening/{a.id}/override", json={"decision": "exclude"}
+        f"/projects/{project_id}/screening/{a.id}/override",
+        json={"decision": "exclude", "stage": "fulltext"},
     )
     assert resp.status_code == 422
 
@@ -85,7 +86,12 @@ async def test_fulltext_exclude_with_reason_saves_and_suggests(client, db, proje
     a = await _ft_article(db, project_id, criteria_id, decision="include")
     resp = await client.post(
         f"/projects/{project_id}/screening/{a.id}/override",
-        json={"decision": "exclude", "exclusion_reason": "wrong_outcome", "note": "n"},
+        json={
+            "decision": "exclude",
+            "exclusion_reason": "wrong_outcome",
+            "note": "n",
+            "stage": "fulltext",
+        },
     )
     assert resp.status_code == 200
     body = resp.json()
@@ -164,3 +170,48 @@ async def test_prisma_s_docx_lists_reasons(client, db, project_id, criteria_id):
     text = "\n".join(c.text for t in doc.tables for row in t.rows for c in row.cells)
     assert "Reports not retrieved" in text
     assert "Reason: Wrong outcome" in text
+
+
+async def test_abstract_exclude_needs_no_reason_even_with_a_fulltext_result(
+    client, db, project_id, criteria_id
+):
+    a = await _ft_article(db, project_id, criteria_id, decision="include")
+    url = f"/projects/{project_id}/screening/{a.id}/override"
+    rows = {
+        r.stage: r
+        for r in (
+            await db.scalars(select(ScreeningResult).where(ScreeningResult.article_id == a.id))
+        )
+    }
+
+    # By stage, by result id, and the old no-field request all hit the abstract row.
+    for body in (
+        {"decision": "exclude", "stage": "abstract"},
+        {"decision": "exclude", "result_id": rows["abstract"].id},
+        {"decision": "exclude"},
+    ):
+        resp = await client.post(url, json=body)
+        assert resp.status_code == 200, body
+        assert resp.json()["stage"] == "abstract"
+    await db.refresh(rows["fulltext"])
+    assert rows["fulltext"].human_override is False  # the full-text row is untouched
+
+    # The same article's full-text row still demands a reason, by id or by stage.
+    for body in (
+        {"decision": "exclude", "result_id": rows["fulltext"].id},
+        {"decision": "exclude", "stage": "fulltext"},
+    ):
+        assert (await client.post(url, json=body)).status_code == 422
+    ok = await client.post(
+        url, json={"decision": "exclude", "stage": "fulltext", "exclusion_reason": "other"}
+    )
+    assert ok.status_code == 200 and ok.json()["stage"] == "fulltext"
+
+
+async def test_override_unknown_result_id_is_404(client, db, project_id, criteria_id):
+    a = await _ft_article(db, project_id, criteria_id)
+    resp = await client.post(
+        f"/projects/{project_id}/screening/{a.id}/override",
+        json={"decision": "include", "result_id": "nope"},
+    )
+    assert resp.status_code == 404

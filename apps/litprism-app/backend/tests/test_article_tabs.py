@@ -92,3 +92,41 @@ async def test_duplicates_list(client, db, project_id, criteria_id):
     assert body["total"] == 1
     assert body["items"][0]["kept_title"] == "Probiotics in Crohn"
     assert body["items"][0]["match_type"] == "doi"
+
+
+async def test_new_criteria_version_resets_not_screened_and_decisions(
+    client, db, project_id, criteria_id
+):
+    await _seed(db, project_id, criteria_id)
+    resp = await client.post(
+        f"/projects/{project_id}/criteria", json={"inclusion": ["Adults"], "exclusion": []}
+    )
+    assert resp.status_code in (200, 201)
+
+    counts = (await client.get(f"/projects/{project_id}/articles/counts")).json()
+    assert counts["not_screened"] == 3
+    r = await client.get(f"/projects/{project_id}/articles?view=not_screened")
+    assert {a["id"] for a in r.json()["items"]} == {"a1", "a2", "a3"}
+    r = await client.get(f"/projects/{project_id}/articles?q=crohn")
+    assert r.json()["items"][0]["decision"] is None  # no v1 badge under v2
+
+
+async def test_error_tombstone_counts_as_not_screened(client, db, project_id, criteria_id):
+    await _seed(db, project_id, criteria_id)
+    row = await db.get(ScreeningResult, "s1")
+    row.decision = "error"
+    row.human_override = False
+    row.human_decision = None
+    await db.commit()
+
+    counts = (await client.get(f"/projects/{project_id}/articles/counts")).json()
+    assert counts["not_screened"] == 3
+    r = await client.get(f"/projects/{project_id}/articles?q=crohn")
+    assert r.json()["items"][0]["decision"] is None
+
+
+async def test_no_criteria_means_everything_not_screened(client, db, project_id):
+    db.add(Article(id="z1", project_id=project_id, title="Z", authors=[], source="pubmed"))
+    await db.commit()
+    counts = (await client.get(f"/projects/{project_id}/articles/counts")).json()
+    assert counts["not_screened"] == 1

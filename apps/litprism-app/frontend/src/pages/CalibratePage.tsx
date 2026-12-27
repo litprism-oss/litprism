@@ -78,6 +78,8 @@ function Row({ item, busy, onPick }: { item: CalibrationItemOut; busy: boolean; 
       <td className="px-3 py-3">
         {item.model_decision === null ? (
           <span className="text-[13px] text-text-2">Hidden until you decide</span>
+        ) : item.model_decision === 'error' ? (
+          <span className="text-[13px] text-text-2">Model could not assess this one</span>
         ) : (
           <div className="space-y-1">
             <DecisionBadge
@@ -91,7 +93,9 @@ function Row({ item, busy, onPick }: { item: CalibrationItemOut; busy: boolean; 
       </td>
       <td className="px-3 py-3 whitespace-nowrap">
         {item.agrees === null ? (
-          <span className="text-text-2">—</span>
+          <span className="text-text-2" aria-label={item.model_decision === 'error' ? 'Not compared' : undefined}>
+            —
+          </span>
         ) : item.agrees ? (
           <span className="font-medium text-include-fg">✓ Agree</span>
         ) : (
@@ -200,6 +204,12 @@ export function CalibratePage() {
                   tone={summary.disagreements > 0 ? 'uncertain' : 'default'}
                 />
               </div>
+              {summary.errors > 0 && (
+                <Banner tone="info" title={`The model could not assess ${summary.errors} of ${summary.total + summary.errors}`}>
+                  Those articles are left out of the agreement and kappa above. Draw a new sample to
+                  test them again.
+                </Banner>
+              )}
               {worst && (
                 <Banner
                   tone="warning"

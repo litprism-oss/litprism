@@ -310,7 +310,7 @@ async def test_fulltext_eligibility_counts_article_once_across_criteria_versions
     resp = await client.get(f"/projects/{project_id}/screening/fulltext-eligibility")
 
     assert resp.status_code == 200
-    assert resp.json()["uncertain_total"] == 1
+    assert resp.json()["candidates_total"] == 1
     assert resp.json()["retrieved"] == 1
 
 

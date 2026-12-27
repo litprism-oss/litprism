@@ -150,3 +150,52 @@ describe('nextAction', () => {
     })
   })
 })
+
+describe('full text covers include and uncertain articles', () => {
+  const done = { has_criteria: true, article_count: 100, screened_count: 100 }
+  const eligibility = (candidates_total: number, assessed = 0) => ({ candidates_total, assessed })
+
+  it('0 included / 40 uncertain: Full text is the current step and next action', () => {
+    const input = {
+      project: project({ ...done, included_count: 0 }),
+      criteria,
+      screeningRuns: [run({ included_count: 0 })],
+      fulltextEligibility: eligibility(40, 4),
+    }
+    const steps = workflowSteps(input)
+    expect(steps[3]).toMatchObject({ status: 'current', detail: '4 of 40 assessed' })
+    expect(nextAction(input)).toMatchObject({ label: 'Get full texts', path: '/projects/p1/fulltext' })
+  })
+
+  it('30 included / 0 uncertain: still goes to full text', () => {
+    const input = {
+      project: project({ ...done, included_count: 30 }),
+      criteria,
+      screeningRuns: [run({ included_count: 30 })],
+      fulltextEligibility: eligibility(30),
+    }
+    expect(workflowSteps(input)[3]).toMatchObject({ status: 'current', detail: '0 of 30 assessed' })
+    expect(nextAction(input).key).toBe('fulltext')
+  })
+
+  it('nothing to assess: the step is done and the next action is the report', () => {
+    const input = {
+      project: project({ ...done, included_count: 0 }),
+      criteria,
+      screeningRuns: [run({ included_count: 0 })],
+      fulltextEligibility: eligibility(0),
+    }
+    expect(workflowSteps(input)[3]).toMatchObject({ status: 'done', detail: 'No articles to assess' })
+    expect(nextAction(input).key).toBe('report')
+  })
+
+  it('takes the count from the eligibility endpoint, not from included_count', () => {
+    const input = {
+      project: project({ ...done, included_count: 99 }),
+      criteria,
+      screeningRuns: [run({ included_count: 99 })],
+      fulltextEligibility: eligibility(7, 2),
+    }
+    expect(workflowSteps(input)[3].detail).toBe('2 of 7 assessed')
+  })
+})

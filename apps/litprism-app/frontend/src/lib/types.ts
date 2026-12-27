@@ -323,6 +323,7 @@ export interface PRISMAFlowCounts {
   fulltext_assessed: number | null
   fulltext_excluded: number | null
   studies_included: number
+  abstract_passed_no_fulltext: number
   reports_sought: number
   reports_not_retrieved: number
   fulltext_excluded_by_reason: Record<string, number>
@@ -367,6 +368,7 @@ export interface CriteriaHitOut {
 }
 
 export interface ScreeningResultOut {
+  id: string
   article_id: string
   decision: ScreeningDecision
   confidence: number
@@ -415,9 +417,10 @@ export interface FulltextStatusOut {
 
 export interface FulltextScreeningEligibilityOut {
   eligible: number
-  uncertain_total: number
+  candidates_total: number
   retrieved: number
   unavailable: number
+  assessed: number
 }
 
 export interface LabelCheckOut {
@@ -518,6 +521,8 @@ export interface CalibrationSummary {
   total: number
   agreement: number
   disagreements: number
+  /** Items the model could not assess; left out of agreement and kappa. */
+  errors: number
   kappa: number | null
   kappa_band: string | null
   disagreement_criteria: DisagreementCriterion[]

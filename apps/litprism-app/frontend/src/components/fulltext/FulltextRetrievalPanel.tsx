@@ -12,8 +12,8 @@ import { Button } from '@/components/ui/button'
 
 interface FulltextRetrievalPanelProps {
   projectId: string
-  /** Articles still uncertain after abstract screening. */
-  uncertainCount: number
+  /** Articles that passed abstract screening (included or uncertain). */
+  candidateCount: number
 }
 
 /**
@@ -21,7 +21,7 @@ interface FulltextRetrievalPanelProps {
  * Moved unchanged in behaviour from the results page's Uncertain tab (Session 17.2);
  * redesigned in Session 17.5.
  */
-export function FulltextRetrievalPanel({ projectId, uncertainCount }: FulltextRetrievalPanelProps) {
+export function FulltextRetrievalPanel({ projectId, candidateCount }: FulltextRetrievalPanelProps) {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const { data: status } = useFulltextStatus(projectId)
@@ -52,7 +52,7 @@ export function FulltextRetrievalPanel({ projectId, uncertainCount }: FulltextRe
           out of {status.total} total
         </p>
         <p className="mt-1">
-          Articles without full text will remain uncertain and need manual review.
+          Articles without full text stay in the review and need manual review.
         </p>
       </>
     )
@@ -74,7 +74,7 @@ export function FulltextRetrievalPanel({ projectId, uncertainCount }: FulltextRe
       </p>
     )
   } else {
-    title = `${uncertainCount.toLocaleString()} articles need full-text review`
+    title = `${candidateCount.toLocaleString()} articles need full-text review`
     body = <p>Retrieve full text automatically where available (PMC, Unpaywall)</p>
   }
 

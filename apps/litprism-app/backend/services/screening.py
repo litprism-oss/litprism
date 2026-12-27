@@ -2,8 +2,55 @@ import uuid
 from datetime import UTC, datetime
 
 from db.models import Article, ScreeningResult
-from sqlalchemy import select
+from db.models import Criteria as DBCriteria
+from sqlalchemy import Select, case, select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+FULLTEXT_CANDIDATE_DECISIONS = ("include", "uncertain")
+
+
+def effective_decision_expr():
+    """SQL expression: the human decision when overridden, else the model's decision."""
+    return case(
+        (
+            ScreeningResult.human_override.is_(True) & ScreeningResult.human_decision.isnot(None),
+            ScreeningResult.human_decision,
+        ),
+        else_=ScreeningResult.decision,
+    )
+
+
+def fulltext_candidates_stmt(project_id: str, criteria_id: str | None) -> Select:
+    """
+    Articles that go to full text: their effective abstract decision under `criteria_id`
+    is include or uncertain (PRISMA 2020 / Cochrane). Error tombstones never count, and an
+    article is returned once however many abstract results it has. With no criteria
+    there are no candidates.
+    """
+    stmt = select(Article).where(Article.project_id == project_id)
+    if criteria_id is None:
+        return stmt.where(Article.id.is_(None))
+    passed = (
+        select(ScreeningResult.id)
+        .where(
+            ScreeningResult.article_id == Article.id,
+            ScreeningResult.criteria_id == criteria_id,
+            ScreeningResult.stage == "abstract",
+            effective_decision_expr().in_(FULLTEXT_CANDIDATE_DECISIONS),
+        )
+        .correlate(Article)
+        .exists()
+    )
+    return stmt.where(passed)
+
+
+async def active_criteria_id(project_id: str, db: AsyncSession) -> str | None:
+    return await db.scalar(
+        select(DBCriteria.id)
+        .where(DBCriteria.project_id == project_id, DBCriteria.superseded_at.is_(None))
+        .order_by(DBCriteria.version.desc())
+        .limit(1)
+    )
 
 
 async def get_fulltext_eligible_articles(
@@ -12,22 +59,16 @@ async def get_fulltext_eligible_articles(
     criteria_id: str | None = None,
 ) -> list[Article]:
     """
-    Returns articles that are uncertain from abstract screening and have
-    retrieved full text — the eligible set for full-text screening.
+    Returns full-text candidates (abstract include or uncertain under the active criteria)
+    that have retrieved full text — the eligible set for full-text screening.
 
     When criteria_id is given, articles that already have a full-text result
     under that criteria version are excluded, so this doubles as the resume cursor.
     """
+    active = criteria_id or await active_criteria_id(project_id, db)
     stmt = (
-        select(Article)
-        .join(ScreeningResult, ScreeningResult.article_id == Article.id)
-        .where(
-            Article.project_id == project_id,
-            ScreeningResult.decision == "uncertain",
-            ScreeningResult.stage == "abstract",
-            Article.fulltext_status == "retrieved",
-        )
-        .distinct()
+        fulltext_candidates_stmt(project_id, active)
+        .where(Article.fulltext_status == "retrieved")
         .order_by(Article.created_at)
     )
     if criteria_id is not None:
