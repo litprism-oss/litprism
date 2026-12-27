@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -34,6 +34,9 @@ export function ConfirmDialog({
   pending = false,
   blockedReason,
 }: ConfirmDialogProps) {
+  // There is no DialogTrigger, so remember what to give the focus back to.
+  const opener = useRef<HTMLElement | null>(null)
+
   return (
     <Dialog
       open={open}
@@ -41,7 +44,16 @@ export function ConfirmDialog({
         if (!next && !pending) onCancel()
       }}
     >
-      <DialogContent className="max-w-[calc(100%-2rem)] rounded-xl sm:max-w-md sm:rounded-xl">
+      <DialogContent
+        className="max-w-[calc(100%-2rem)] rounded-xl sm:max-w-md sm:rounded-xl"
+        onOpenAutoFocus={() => {
+          opener.current = document.activeElement as HTMLElement | null
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          opener.current?.focus()
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
