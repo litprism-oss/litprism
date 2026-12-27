@@ -14,7 +14,7 @@ from db.models import (
 )
 from dependencies import CurrentUser, get_owned_project
 from fastapi import APIRouter, Depends, HTTPException, Query
-from services import activity
+from services import activity, reporting
 from services.exclusion import NOT_RETRIEVABLE, fulltext_reason_counts
 from services.export import (
     build_audit_log_csv,
@@ -26,7 +26,7 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import Response
 
-from api.schemas import PRISMAFlowCountsOut
+from api.schemas import MethodsTextOut, PRISMAFlowCountsOut, ReadinessItemOut
 
 DB = Annotated[AsyncSession, Depends(get_db)]
 
@@ -126,6 +126,27 @@ async def _prisma_counts(
         return sum(n for (s, _), n in by_decision.items() if s == stage)
 
     has_fulltext = stage_total("fulltext") > 0
+    by_automation = by_human = spotchecked = 0
+    if active_criteria:
+        rows = await db.execute(
+            select(
+                ScreeningResult.human_override,
+                ScreeningResult.human_decision,
+                ScreeningResult.decision,
+                ScreeningResult.spotcheck,
+            ).where(
+                ScreeningResult.project_id == project_id,
+                ScreeningResult.criteria_id == active_criteria.id,
+                ScreeningResult.stage == "abstract",
+                ScreeningResult.decision != "error",
+            )
+        )
+        for override, human_decision, decision, spot in rows.all():
+            if override and human_decision is not None:
+                by_human += human_decision == "exclude"
+            elif decision == "exclude":
+                by_automation += 1
+                spotchecked += bool(spot)
     sought, not_retrieved, by_reason = await fulltext_reason_counts(
         project_id, active_criteria.id if active_criteria else None, db
     )
@@ -146,6 +167,9 @@ async def _prisma_counts(
         reports_sought=sought,
         reports_not_retrieved=not_retrieved,
         fulltext_excluded_by_reason=by_reason,
+        excluded_by_automation=by_automation,
+        excluded_by_human=by_human,
+        automation_excluded_spotchecked=spotchecked,
     )
 
 
@@ -155,6 +179,60 @@ async def get_prisma_counts(project_id: str, db: DB) -> PRISMAFlowCountsOut:
         raise HTTPException(status_code=404, detail="Project not found")
     source_queries, upload_records = await _source_queries_and_uploads(project_id, db)
     return await _prisma_counts(project_id, source_queries, upload_records, db)
+
+
+@router.get("/{project_id}/methods-text", response_model=MethodsTextOut)
+async def get_methods_text(project_id: str, db: DB) -> MethodsTextOut:
+    """A methods paragraph on how AI was used, built from the project's real data (no LLM)."""
+    from api.screening import spotcheck_summary
+
+    source_queries, upload_records = await _source_queries_and_uploads(project_id, db)
+    counts = await _prisma_counts(project_id, source_queries, upload_records, db)
+    spot = await spotcheck_summary(project_id, db)
+    text, placeholders = await reporting.build_methods_text(
+        project_id, counts.model_dump(), spot.model_dump(), db
+    )
+    return MethodsTextOut(text=text, placeholders=placeholders)
+
+
+@router.get("/{project_id}/report-readiness", response_model=list[ReadinessItemOut])
+async def get_report_readiness(project_id: str, db: DB) -> list[ReadinessItemOut]:
+    """Pre-publish checklist: what is still open before the review can be reported."""
+    from api.screening import spotcheck_summary
+
+    source_queries, upload_records = await _source_queries_and_uploads(project_id, db)
+    counts = await _prisma_counts(project_id, source_queries, upload_records, db)
+    spot = await spotcheck_summary(project_id, db)
+    ft_rows = await db.execute(
+        select(Article.fulltext_status, func.count())
+        .where(Article.project_id == project_id, Article.fulltext_status.isnot(None))
+        .group_by(Article.fulltext_status)
+    )
+    by_status = dict(ft_rows.all())
+    fulltext = {k: by_status.get(k, 0) for k in ("pending", "unavailable", "error")}
+    active = (
+        await db.scalars(
+            select(Criteria)
+            .where(Criteria.project_id == project_id, Criteria.superseded_at.is_(None))
+            .order_by(Criteria.version.desc())
+            .limit(1)
+        )
+    ).first()
+    stale = 0
+    if active:
+        stale = (
+            await db.scalar(
+                select(func.count()).where(
+                    ScreeningResult.project_id == project_id,
+                    ScreeningResult.criteria_id != active.id,
+                )
+            )
+            or 0
+        )
+    items = await reporting.build_readiness(
+        project_id, counts.model_dump(), spot.model_dump(), fulltext, stale, db
+    )
+    return [ReadinessItemOut(**i) for i in items]
 
 
 async def _record_download(db: AsyncSession, project_id: str, user_id: str, what: str) -> None:

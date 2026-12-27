@@ -506,6 +506,8 @@ async def test_other_users_project_is_404_for_get_patch_delete(client, other_cli
 # Every project-scoped route, by router. The body is deliberately absent or empty:
 # the ownership check must fire before request validation, so a stranger sees 404, not 422.
 PROJECT_ROUTES = [
+    ("GET", "/methods-text"),
+    ("GET", "/report-readiness"),
     ("GET", "/criteria"),
     ("GET", "/criteria/history"),
     ("GET", "/criteria/1"),

@@ -393,14 +393,26 @@ def generate_prisma_s_docx(
 
     total = prisma_counts["db_records"] + prisma_counts["other_records"]
     dups = prisma_counts["duplicates_removed"]
-    summary_tbl = doc.add_table(rows=4, cols=2)
-    summary_tbl.style = "Table Grid"
     rows_data = [
         ("Total records identified", f"{total:,}"),
         ("Duplicate records removed", f"{dups:,}"),
         ("Records after deduplication", f"{total - dups:,}"),
         ("Records screened", f"{prisma_counts['records_screened']:,}"),
     ]
+    if "excluded_by_automation" in prisma_counts:
+        rows_data += [
+            (
+                "Excluded by automation tool (title and abstract)",
+                f"{prisma_counts['excluded_by_automation']:,}",
+            ),
+            (
+                "  of which checked by random spot-check",
+                f"{prisma_counts.get('automation_excluded_spotchecked', 0):,}",
+            ),
+            ("Excluded by a human reviewer", f"{prisma_counts.get('excluded_by_human', 0):,}"),
+        ]
+    summary_tbl = doc.add_table(rows=len(rows_data), cols=2)
+    summary_tbl.style = "Table Grid"
     for i, (label, value) in enumerate(rows_data):
         summary_tbl.rows[i].cells[0].text = label
         summary_tbl.rows[i].cells[1].text = value
