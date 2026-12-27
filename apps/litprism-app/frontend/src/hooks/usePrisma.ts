@@ -7,5 +7,6 @@ export function usePrismaCounts(projectId: string) {
     queryKey: ['prisma', projectId],
     queryFn: () => api.prisma.counts(projectId),
     enabled: !!projectId,
+    refetchInterval: 30_000,
   })
 }
