@@ -239,6 +239,13 @@ export function SearchPage() {
           onComplete={() => setPageState('complete')}
           onNewSearch={() => void handleNewSearch()}
         />
+        {pageState === 'complete' && (
+          <div className="mt-4">
+            <Button asChild variant="outline">
+              <Link to={`/projects/${projectId}/calibrate`}>Calibrate criteria</Link>
+            </Button>
+          </div>
+        )}
       </div>
     )
   }

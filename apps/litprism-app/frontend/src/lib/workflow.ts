@@ -33,6 +33,8 @@ export interface WorkflowInput {
     'stage' | 'status' | 'total_articles' | 'screened_count' | 'included_count' | 'created_at'
   >[]
   fulltext?: FulltextStatusOut | null
+  /** Kappa of the latest finished calibration round, if any. */
+  calibration?: { kappa: number | null } | null
 }
 
 const ACTIVE = new Set(['pending', 'running'])
@@ -130,7 +132,9 @@ export function workflowSteps(input: WorkflowInput): StepState[] {
           ? 'Needs criteria and articles'
           : project.screened_count > 0
             ? `${n(project.screened_count)} of ${n(project.article_count)} screened`
-            : 'Not started',
+            : input.calibration
+              ? `Calibrated · κ ${input.calibration.kappa === null ? '—' : input.calibration.kappa.toFixed(2)}`
+              : 'Not started',
   }
 
   // fulltext

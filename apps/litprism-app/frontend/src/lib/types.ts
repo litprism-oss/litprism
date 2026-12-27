@@ -442,3 +442,54 @@ export interface ActivityEventListOut {
 }
 
 export type ActivityFilter = 'all' | 'overrides' | 'criteria' | 'runs'
+
+// Calibration (Session 18.4)
+export type CalibrationCall = 'include' | 'exclude' | 'unsure'
+
+export interface CalibrationItemOut {
+  id: string
+  article_id: string
+  title: string
+  abstract: string | null
+  journal: string | null
+  user_decision: CalibrationCall | null
+  decided_at: string | null
+  // Null until the user has decided this item.
+  model_decision: string | null
+  model_confidence: number | null
+  model_reasoning: string | null
+  criteria_hits: PreviewCriteriaHit[] | null
+  agrees: boolean | null
+}
+
+export interface DisagreementCriterion {
+  criterion_id: string
+  text: string
+  count: number
+}
+
+export interface CalibrationSummary {
+  total: number
+  agreement: number
+  disagreements: number
+  kappa: number | null
+  kappa_band: string | null
+  disagreement_criteria: DisagreementCriterion[]
+}
+
+export interface CalibrationRoundOut {
+  id: string
+  project_id: string
+  criteria_id: string
+  criteria_version: number
+  created_at: string
+  sample_size: number
+  status: 'open' | 'complete'
+  decided: number
+  kappa: number | null
+}
+
+export interface CalibrationRoundDetail extends CalibrationRoundOut {
+  items: CalibrationItemOut[]
+  summary: CalibrationSummary | null
+}
