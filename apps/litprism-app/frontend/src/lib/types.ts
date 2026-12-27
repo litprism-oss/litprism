@@ -25,6 +25,7 @@ export interface ProjectOut {
   article_count: number
   screened_count: number
   included_count: number
+  uncertain_count: number
   has_criteria: boolean
 }
 

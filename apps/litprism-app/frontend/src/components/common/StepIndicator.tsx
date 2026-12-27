@@ -1,73 +1,44 @@
-interface Step {
-  label: string
-}
+import { Check } from 'lucide-react'
+import { cn } from '@/lib/utils'
 
-const STEPS: Step[] = [
-  { label: 'Search' },
-  { label: 'Screen' },
-  { label: 'Export' },
-]
-
-interface StepIndicatorProps {
-  currentStep: 1 | 2 | 3
-}
-
-export function StepIndicator({ currentStep }: StepIndicatorProps) {
+/** Numbered progress through a short form, e.g. the new-review wizard. */
+export function StepIndicator({ steps, current }: { steps: string[]; current: number }) {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', marginBottom: 28 }}>
-      {STEPS.map((step, i) => {
-        const stepNum = i + 1
-        const isDone = stepNum < currentStep
-        const isCurrent = stepNum === currentStep
-        const isUpcoming = stepNum > currentStep
-
-        const circleStyle: React.CSSProperties = {
-          width: 28,
-          height: 28,
-          borderRadius: '50%',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          fontSize: 12,
-          fontWeight: 500,
-          flexShrink: 0,
-          background: isUpcoming
-            ? 'var(--color-background-secondary)'
-            : 'var(--color-text-primary)',
-          color: isUpcoming
-            ? 'var(--color-text-secondary)'
-            : 'var(--color-background-primary)',
-          border: isUpcoming ? '0.5px solid var(--color-border-tertiary)' : 'none',
-        }
-
-        const labelStyle: React.CSSProperties = {
-          fontSize: 13,
-          fontWeight: isCurrent || isDone ? 500 : 400,
-          color: isUpcoming ? 'var(--color-text-secondary)' : 'var(--color-text-primary)',
-        }
-
+    <ol className="mb-6 flex items-center gap-2" aria-label="Steps">
+      {steps.map((label, i) => {
+        const n = i + 1
+        const done = n < current
+        const active = n === current
         return (
-          <div key={step.label} style={{ display: 'flex', alignItems: 'center', flex: i < STEPS.length - 1 ? undefined : 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <div style={circleStyle}>
-                {isDone ? '✓' : stepNum}
-              </div>
-              <span style={labelStyle}>{step.label}</span>
-            </div>
-            {i < STEPS.length - 1 && (
-              <div style={{
-                flex: 1,
-                minWidth: 32,
-                height: '0.5px',
-                margin: '0 12px',
-                background: isDone
-                  ? 'var(--color-text-primary)'
-                  : 'var(--color-border-tertiary)',
-              }} />
+          <li
+            key={label}
+            aria-current={active ? 'step' : undefined}
+            className="flex items-center gap-2 last:flex-none [&:not(:last-child)]:flex-1"
+          >
+            <span
+              className={cn(
+                'flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold',
+                done || active ? 'bg-primary text-primary-foreground' : 'bg-muted text-text-2',
+              )}
+            >
+              {done ? <Check className="size-4" aria-hidden="true" /> : n}
+            </span>
+            <span
+              className={cn(
+                'text-[13px]',
+                active ? 'font-semibold text-ink' : 'text-text-2',
+                !active && 'max-sm:sr-only',
+              )}
+            >
+              {label}
+              {done && <span className="sr-only"> (done)</span>}
+            </span>
+            {n < steps.length && (
+              <span className={cn('h-px min-w-4 flex-1', done ? 'bg-primary' : 'bg-line')} aria-hidden="true" />
             )}
-          </div>
+          </li>
         )
       })}
-    </div>
+    </ol>
   )
 }
