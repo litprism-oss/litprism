@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { Download } from 'lucide-react'
+import { Copy, Download } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
+import { useMethodsText } from '@/hooks/usePrisma'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 
@@ -58,6 +59,56 @@ interface ExportPanelProps {
   projectName?: string
 }
 
+function MethodsTextCard({ projectId }: { projectId: string }) {
+  const { data, isLoading, error } = useMethodsText(projectId)
+
+  async function copy() {
+    if (!data) return
+    try {
+      await navigator.clipboard.writeText(data.text)
+      toast.success('Methods text copied.')
+    } catch {
+      toast.error('Could not copy. Select the text and copy it by hand.')
+    }
+  }
+
+  // Highlight each [PLACEHOLDER] so it is obvious what the author must still fill in.
+  const parts = (data?.text ?? '').split(/(\[[^\]]+\])/g)
+
+  return (
+    <section className="rounded-xl border border-line bg-surface p-4" aria-labelledby="methods-text-h">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h2 id="methods-text-h" className="text-base font-semibold text-ink">
+          Methods text: how AI was used
+        </h2>
+        <Button variant="outline" size="sm" onClick={copy} disabled={!data}>
+          <Copy aria-hidden="true" /> Copy
+        </Button>
+      </div>
+      {isLoading && <p className="text-[13px] text-text-2">Drafting…</p>}
+      {error && <p className="text-[13px] text-text-2">Couldn't draft the methods text. Try again later.</p>}
+      {data && (
+        <div className="space-y-2 text-[13px] leading-relaxed text-ink" data-testid="methods-text">
+          {parts.map((part, i) =>
+            data.placeholders.includes(part) ? (
+              <mark key={i} className="rounded bg-uncertain-bg px-0.5 font-semibold text-uncertain-fg">
+                {part}
+              </mark>
+            ) : (
+              <span key={i} className="whitespace-pre-line">
+                {part}
+              </span>
+            ),
+          )}
+        </div>
+      )}
+      <p className="mt-2 text-xs text-text-2">
+        Drafted from your project's real settings, in line with RAISE. Fill in anything in brackets.
+      </p>
+    </section>
+  )
+}
+
 export function ExportPanel({ projectId, projectName = 'results' }: ExportPanelProps) {
   const [loading, setLoading] = useState<string | null>(null)
 
@@ -107,6 +158,7 @@ export function ExportPanel({ projectId, projectName = 'results' }: ExportPanelP
           </ul>
         </section>
       ))}
+      <MethodsTextCard projectId={projectId} />
     </div>
   )
 }

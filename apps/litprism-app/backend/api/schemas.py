@@ -501,6 +501,22 @@ class PRISMAFlowCountsOut(BaseModel):
     reports_sought: int = 0  # articles sent to full-text review (uncertain at abstract stage)
     reports_not_retrieved: int = 0  # of those, marked not retrievable
     fulltext_excluded_by_reason: dict[str, int] = {}
+    # Session 18.6: abstract-stage excludes by who made the final call.
+    excluded_by_automation: int = 0
+    excluded_by_human: int = 0
+    automation_excluded_spotchecked: int = 0
+
+
+class MethodsTextOut(BaseModel):
+    text: str
+    placeholders: list[str]
+
+
+class ReadinessItemOut(BaseModel):
+    key: str
+    ok: bool
+    detail: str
+    fix_url: str | None = None
 
 
 class FulltextStatusPatch(BaseModel):

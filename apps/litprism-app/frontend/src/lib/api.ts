@@ -17,6 +17,8 @@ import type {
   ArticleCountsOut,
   DuplicateListOut,
   PRISMAFlowCounts,
+  MethodsText,
+  ReadinessItem,
   CriteriaOut,
   CriteriaCreate,
   StaleCountOut,
@@ -206,6 +208,10 @@ export const api = {
   prisma: {
     counts: (projectId: string) =>
       request<PRISMAFlowCounts>(`/projects/${projectId}/prisma-counts`),
+    methodsText: (projectId: string) =>
+      request<MethodsText>(`/projects/${projectId}/methods-text`),
+    readiness: (projectId: string) =>
+      request<ReadinessItem[]>(`/projects/${projectId}/report-readiness`),
   },
   criteria: {
     get: (projectId: string) =>
