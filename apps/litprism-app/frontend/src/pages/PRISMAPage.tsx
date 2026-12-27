@@ -6,9 +6,7 @@ import { api } from '@/lib/api'
 import { cn, formatCount } from '@/lib/utils'
 import { reasonLabel, sortedReasons } from '@/lib/exclusion'
 import type { PRISMAFlowCounts } from '@/lib/types'
-import { usePrismaCounts } from '@/hooks/usePrisma'
-import { useFulltextStatus } from '@/hooks/useFulltext'
-import { useStaleCount } from '@/hooks/useCriteria'
+import { usePrismaCounts, useReportReadiness } from '@/hooks/usePrisma'
 import { useSpotcheckSummary } from '@/hooks/useSpotcheck'
 import { pct } from '@/lib/spotcheck'
 import { PageHeader } from '@/components/common/PageHeader'
@@ -20,11 +18,13 @@ function FlowBox({
   label,
   count,
   sub,
+  extra,
   tone = 'main',
 }: {
   label: string
   count: number | null
   sub?: string
+  extra?: ReactNode
   tone?: 'main' | 'side' | 'final' | 'pending'
 }) {
   return (
@@ -42,6 +42,7 @@ function FlowBox({
         {count === null ? 'n = –' : `n = ${formatCount(count)}`}
       </p>
       {sub && <p className="text-xs text-text-2">{sub}</p>}
+      {extra}
     </div>
   )
 }
@@ -98,6 +99,18 @@ function Diagram({ counts }: { counts: PRISMAFlowCounts }) {
               label="Records excluded"
               count={counts.excluded_screening}
               sub={`${formatCount(counts.uncertain)} uncertain ones are kept for full text`}
+              extra={
+                <ul className="mt-1.5 space-y-0.5 border-t border-line pt-1.5 text-xs text-ink" data-testid="prisma-split">
+                  <li>
+                    By automation, checked by random spot-check ({formatCount(counts.automation_excluded_spotchecked)} of{' '}
+                    {formatCount(counts.excluded_by_automation)}):{' '}
+                    <b className="tabular-nums">n = {formatCount(counts.excluded_by_automation)}</b>
+                  </li>
+                  <li>
+                    By a reviewer: <b className="tabular-nums">n = {formatCount(counts.excluded_by_human)}</b>
+                  </li>
+                </ul>
+              }
             />
           }
         />
@@ -158,28 +171,11 @@ function Diagram({ counts }: { counts: PRISMAFlowCounts }) {
   )
 }
 
-function Check({ ok, children }: { ok: boolean | undefined; children: ReactNode }) {
-  const Icon = ok ? CircleCheck : Circle
-  return (
-    <li className="flex items-start gap-2 text-[13px]">
-      <Icon
-        className={cn('mt-0.5 size-4 shrink-0', ok ? 'text-primary' : 'text-text-3')}
-        aria-hidden="true"
-      />
-      <span className="text-ink">
-        <span className="sr-only">{ok ? 'Done: ' : 'To do: '}</span>
-        {children}
-      </span>
-    </li>
-  )
-}
-
 export function PRISMAPage() {
   const { projectId = '' } = useParams()
   const base = `/projects/${projectId}`
   const { data: counts, isLoading, error, refetch } = usePrismaCounts(projectId)
-  const { data: fulltext } = useFulltextStatus(projectId)
-  const { data: stale } = useStaleCount(projectId)
+  const { data: readiness } = useReportReadiness(projectId)
   const { data: spot } = useSpotcheckSummary(projectId)
 
   async function downloadPrismaS() {
@@ -258,43 +254,30 @@ export function PRISMAPage() {
           <Diagram counts={counts} />
           <aside className="rounded-xl border border-line bg-surface p-4">
             <h2 className="mb-3 text-base font-semibold text-ink">Before you publish</h2>
-            <ul className="flex flex-col gap-2.5">
-              <Check ok={counts.uncertain === 0 && counts.records_screened > 0}>
-                Every uncertain article has your decision
-                {counts.uncertain > 0 && (
-                  <>
-                    {' '}
-                    (<Link className="text-primary underline" to={`${base}/screening/results`}>
-                      {formatCount(counts.uncertain)} left
-                    </Link>
-                    )
-                  </>
-                )}
-              </Check>
-              <Check ok={fulltext ? fulltext.pending === 0 && fulltext.total > 0 : undefined}>
-                Full texts retrieved
-                {fulltext && fulltext.unavailable > 0 && (
-                  <> ({formatCount(fulltext.unavailable)} need a PDF from you)</>
-                )}
-              </Check>
-              {spot?.enabled && spot.sample_size > 0 && (
-                <Check ok={spot.checked >= spot.sample_size}>
-                  Spot-check of excludes done ({formatCount(spot.checked)} of {formatCount(spot.sample_size)})
-                  {spot.checked < spot.sample_size && (
-                    <>
-                      {' '}
-                      (<Link className="text-primary underline" to={`${base}/screening/results?tab=spotcheck`}>
-                        continue
-                      </Link>
-                      )
-                    </>
-                  )}
-                </Check>
-              )}
-              <Check ok={stale ? stale.stale_results === 0 : undefined}>
-                No results out of date with your criteria
-                {stale && stale.stale_results > 0 && <> ({formatCount(stale.stale_results)} to re-screen)</>}
-              </Check>
+            <ul className="flex flex-col gap-2.5" data-testid="readiness">
+              {(readiness ?? []).map((item) => {
+                const Icon = item.ok ? CircleCheck : Circle
+                return (
+                  <li key={item.key} className="flex items-start gap-2 text-[13px]">
+                    <Icon
+                      className={cn('mt-0.5 size-4 shrink-0', item.ok ? 'text-primary' : 'text-text-3')}
+                      aria-hidden="true"
+                    />
+                    <span className="text-ink">
+                      <span className="sr-only">{item.ok ? 'Done: ' : 'To do: '}</span>
+                      {item.detail}
+                      {item.fix_url && (
+                        <>
+                          {' '}
+                          <Link className="text-primary underline" to={item.fix_url}>
+                            Fix
+                          </Link>
+                        </>
+                      )}
+                    </span>
+                  </li>
+                )
+              })}
             </ul>
           </aside>
         </div>

@@ -326,6 +326,21 @@ export interface PRISMAFlowCounts {
   reports_sought: number
   reports_not_retrieved: number
   fulltext_excluded_by_reason: Record<string, number>
+  excluded_by_automation: number
+  excluded_by_human: number
+  automation_excluded_spotchecked: number
+}
+
+export interface MethodsText {
+  text: string
+  placeholders: string[]
+}
+
+export interface ReadinessItem {
+  key: string
+  ok: boolean
+  detail: string
+  fix_url: string | null
 }
 
 export type ExclusionReason =
