@@ -462,6 +462,7 @@ async def list_screening_results(
     run_id: str | None = Query(default=None),
     decision: str | None = Query(default=None),
     spotcheck: Literal["pending", "done"] | None = Query(default=None),
+    fulltext_candidate: bool = Query(default=False),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
 ) -> ArticleWithResultListOut:
@@ -522,6 +523,12 @@ async def list_screening_results(
             else_=ScreeningResult.decision,
         )
         base_q = base_q.where(effective == decision)
+
+    if fulltext_candidate:
+        # Articles that go to full text: abstract include or uncertain under the active criteria.
+        active = await _get_active_criteria(project_id, db)
+        candidates = fulltext_candidates_stmt(project_id, active.id if active else None)
+        base_q = base_q.where(Article.id.in_(candidates.with_only_columns(Article.id)))
 
     if spotcheck == "pending":
         base_q = base_q.where(

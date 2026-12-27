@@ -142,3 +142,18 @@ async def test_retrieval_only_fetches_candidates(db, project_id, criteria_id):
         names["uncertain"].id,
         names["exc_to_include"].id,
     }
+
+
+async def test_results_list_can_filter_to_fulltext_candidates(client, db, project_id, criteria_id):
+    names = await _seed(db, project_id, criteria_id)
+
+    resp = await client.get(f"/projects/{project_id}/screening/results?fulltext_candidate=true")
+
+    assert resp.status_code == 200
+    assert {a["id"] for a in resp.json()["items"]} == {
+        names["include"].id,
+        names["uncertain"].id,
+        names["exc_to_include"].id,
+    }
+    everything = await client.get(f"/projects/{project_id}/screening/results")
+    assert everything.json()["total"] == 5
