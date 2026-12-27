@@ -63,7 +63,7 @@ The canonical product spec is `docs/litprism-spec-v7.md` (local only).
 | 18.4 — Calibrate | — | Saved pilot sample, user's call first, kappa | ✅ Built (PR #102) |
 | 18.5 — Spot-check | — | Random sample of model excludes, verdicts, miss-rate estimate | ✅ Built (PR #103) |
 | 18.6 — Reporting AI use | — | PRISMA automation/human split, methods text, readiness checklist | ✅ Built (PR #104) |
-| fix/ui-redesign-review | — | Review findings on PR #105: full-text eligibility (include + uncertain), calibration errors, 5,000 cap, stale criteria, abstract exclude, dates, complete event | ⏳ |
+| fix/ui-redesign-review | — | Review findings on PR #105: full-text eligibility (include + uncertain), calibration errors, 5,000 cap, stale criteria, abstract exclude, dates, complete event | 🚧 Building (started 2026-12-27 11:31Z) |
 ---
 
 
