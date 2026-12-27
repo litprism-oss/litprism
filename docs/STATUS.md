@@ -51,8 +51,8 @@ The canonical product spec is `docs/litprism-spec-v7.md` (local only).
 | 16.1 — Auth backend | PR 13 | Supabase JWT verification, users table, project ownership, member-only routes, WebSocket auth, `/me` | ✅ Merged |
 | 16.2 — Login frontend | PR 14 | Supabase client, anonymous guest sessions, Google/GitHub linking, token on all requests, guest claim flow | ✅ Merged |
 | 16.3 — Guest limits + credits | PR 15 | Credit ledger, monthly free credits, global daily cap, guest caps, member-only UI | ⏸ Not scheduled — 17.x/18.x must not depend on it |
-| 17.1 — UI foundation | — | Design tokens + shadcn theme, Inter, shared components, ConfirmDialog | 🔍 PR open |
-| 17.2 — App shell + workflow order | — | TopNav, 5-step sidebar, phone tab bar, criteria-before-search order | ⏳ After 17.1 |
+| 17.1 — UI foundation | PR 93 | Design tokens + shadcn theme, Inter, shared components, ConfirmDialog | ✅ Merged |
+| 17.2 — App shell + workflow order | — | TopNav, 5-step sidebar, phone tab bar, criteria-before-search order | ⏳ |
 | 17.3 — Start pages | — | Sign in, dashboard, 3-step new-review wizard, overview | ⏳ |
 | 17.4 — Find pages | — | Search builder, search progress, upload check, articles | ⏳ |
 | 17.5 — Screen + report pages | — | Criteria, screening, results, full text, PRISMA, export, labels, all states, legacy CSS removed | ⏳ |
