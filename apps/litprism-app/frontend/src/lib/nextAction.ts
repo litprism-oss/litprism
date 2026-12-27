@@ -1,16 +1,49 @@
-import type { ProjectOut } from '@/lib/types'
+import { reviewFacts, type WorkflowInput } from '@/lib/workflow'
+
+export type NextActionKey =
+  | 'criteria'
+  | 'searching'
+  | 'find'
+  | 'screening'
+  | 'screen'
+  | 'uncertain'
+  | 'fulltext'
+  | 'report'
 
 export interface NextAction {
+  key: NextActionKey
   label: string
   path: string
 }
 
-/** The single most useful next step for a review, from its real state. */
-export function nextAction(project: ProjectOut, searching = false): NextAction {
+export interface NextActionInput extends WorkflowInput {
+  /** Articles whose latest decision is "uncertain". */
+  uncertain?: number
+}
+
+/** The single most useful next step for a review, from its real state, in workflow order. */
+export function nextAction(input: NextActionInput): NextAction {
+  const { project } = input
   const base = `/projects/${project.id}`
-  if (searching) return { label: 'View search progress', path: `${base}/search` }
-  if (project.article_count === 0) return { label: 'Start searching', path: `${base}/search` }
-  if (!project.has_criteria) return { label: 'Set up criteria', path: `${base}/criteria` }
-  if (project.screened_count === 0) return { label: 'Start screening', path: `${base}/screening` }
-  return { label: 'View results', path: `${base}/screening/results` }
+  const f = reviewFacts(input)
+  const uncertain = input.uncertain ?? 0
+
+  if (!f.hasCriteria) return { key: 'criteria', label: 'Write your criteria', path: `${base}/criteria` }
+  if (f.searching) return { key: 'searching', label: 'View search progress', path: `${base}/search` }
+  if (!f.hasArticles) return { key: 'find', label: 'Find articles', path: `${base}/search` }
+  if (f.activeAbstract) return { key: 'screening', label: 'View screening progress', path: `${base}/screening` }
+  if (!f.abstractComplete) {
+    return {
+      key: 'screen',
+      label: project.screened_count > 0 ? 'Continue screening' : 'Start screening',
+      path: `${base}/screening`,
+    }
+  }
+  if (uncertain > 0) {
+    return { key: 'uncertain', label: `Review ${uncertain.toLocaleString()} uncertain`, path: `${base}/screening/results` }
+  }
+  if (f.includedAtAbstract > 0 && !f.fulltextComplete) {
+    return { key: 'fulltext', label: 'Get full texts', path: `${base}/fulltext` }
+  }
+  return { key: 'report', label: 'View PRISMA flow', path: `${base}/prisma` }
 }
