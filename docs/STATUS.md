@@ -54,7 +54,7 @@ The canonical product spec is `docs/litprism-spec-v7.md` (local only).
 | 17.1 — UI foundation | PR 93 | Design tokens + shadcn theme, Inter, shared components, ConfirmDialog | ✅ Merged |
 | 17.2 — App shell + workflow order | PR 94 | TopNav, 5-step sidebar, phone tab bar, criteria-before-search order | ✅ Built (PR #94) |
 | 17.3 — Start pages | PR 95 | Sign in, dashboard, 3-step new-review wizard, overview | ✅ Built (PR #95) |
-| 17.4 — Find pages | — | Search builder, search progress, upload check, articles | 🚧 Building (started 2026-12-27 09:43Z) |
+| 17.4 — Find pages | — | Search builder, search progress, upload check, articles | ✅ Built (PR #96) |
 | 17.5 — Screen + report pages | — | Criteria, screening, results, full text, PRISMA, export, labels, all states, legacy CSS removed | ⏳ |
 | 18.1 — Audit trail | — | activity_events, prompt version, overridden_by, Activity page, audit CSV | ⏳ |
 | 18.2 — Full-text reasons | — | Required exclusion reason, not-retrievable, PRISMA reasons | ⏳ |
