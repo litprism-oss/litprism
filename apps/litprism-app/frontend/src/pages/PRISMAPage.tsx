@@ -1,297 +1,236 @@
-import { useRef } from 'react'
-import { useParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
-import { api, authFetch } from '@/lib/api'
+import type { ReactNode } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { CircleCheck, Circle, Download, Printer } from 'lucide-react'
+import { toast } from 'sonner'
+import { api } from '@/lib/api'
+import { cn, formatCount } from '@/lib/utils'
 import type { PRISMAFlowCounts } from '@/lib/types'
-import { formatCount } from '@/lib/utils'
+import { usePrismaCounts } from '@/hooks/usePrisma'
+import { useFulltextStatus } from '@/hooks/useFulltext'
+import { useStaleCount } from '@/hooks/useCriteria'
+import { PageHeader } from '@/components/common/PageHeader'
+import { Banner } from '@/components/common/Banner'
+import { Skeleton } from '@/components/common/Skeleton'
+import { Button } from '@/components/ui/button'
 
-
-// ── Box components ─────────────────────────────────────────────────────────────
-
-interface LiveBoxProps {
+function FlowBox({
+  label,
+  count,
+  sub,
+  tone = 'main',
+}: {
   label: string
-  count: number
+  count: number | null
   sub?: string
-  variant: 'blue' | 'excl' | 'purple'
-}
-
-function LiveBox({ label, count, sub, variant }: LiveBoxProps) {
-  const styles: Record<string, React.CSSProperties> = {
-    blue:   { border: '0.5px solid #378ADD', background: '#E6F1FB' },
-    excl:   { border: '0.5px solid var(--color-border-secondary)', background: 'var(--color-background-primary)' },
-    purple: { border: '0.5px solid #534AB7', background: '#EEEDFE' },
-  }
-  const countColor: Record<string, string> = {
-    blue:   '#0C447C',
-    excl:   'var(--color-text-primary)',
-    purple: '#3C3489',
-  }
-  return (
-    <div style={{ ...styles[variant], borderRadius: '8px', padding: '10px 12px', minWidth: '160px' }}>
-      <p style={{ fontSize: '11px', color: 'var(--color-text-secondary)', marginBottom: '3px' }}>{label}</p>
-      <p style={{ fontSize: '18px', fontWeight: 500, color: countColor[variant] }}>{formatCount(count)}</p>
-      {sub && <p style={{ fontSize: '10px', color: 'var(--color-text-tertiary)', marginTop: '2px' }}>{sub}</p>}
-    </div>
-  )
-}
-
-function PendingBox({ label, sub }: { label: string; sub?: string }) {
+  tone?: 'main' | 'side' | 'final' | 'pending'
+}) {
   return (
     <div
-      style={{
-        border: '0.5px solid var(--color-border-tertiary)',
-        background: 'var(--color-background-secondary)',
-        borderRadius: '8px',
-        padding: '10px 12px',
-        minWidth: '160px',
-        opacity: 0.5,
-      }}
+      className={cn(
+        'rounded-lg border px-3 py-2.5',
+        tone === 'main' && 'border-primary/40 bg-accent-soft',
+        tone === 'final' && 'border-primary bg-accent-soft-2',
+        tone === 'side' && 'border-line-strong bg-surface',
+        tone === 'pending' && 'border-dashed border-line-strong bg-muted',
+      )}
     >
-      <p style={{ fontSize: '11px', color: 'var(--color-text-secondary)', marginBottom: '3px' }}>{label}</p>
-      <p style={{ fontSize: '14px', color: 'var(--color-text-tertiary)' }}>n = —</p>
-      {sub && <p style={{ fontSize: '10px', color: 'var(--color-text-tertiary)', marginTop: '2px' }}>{sub}</p>}
+      <p className="text-xs text-text-2">{label}</p>
+      <p className="text-lg font-bold text-ink tabular-nums">
+        {count === null ? 'n = –' : `n = ${formatCount(count)}`}
+      </p>
+      {sub && <p className="text-xs text-text-2">{sub}</p>}
     </div>
   )
 }
 
-const ArrowDown = ({ faded }: { faded?: boolean }) => (
-  <div style={{ width: '1px', height: '12px', background: 'var(--color-border-secondary)', margin: '4px 0 4px 80px', opacity: faded ? 0.3 : 1 }} />
+const Arrow = () => (
+  <div className="flex justify-center py-1 text-text-3 md:justify-start md:pl-10" aria-hidden="true">
+    ↓
+  </div>
 )
 
-const ArrowRight = ({ faded }: { faded?: boolean }) => (
-  <div style={{ width: '18px', height: '1px', background: 'var(--color-border-secondary)', marginTop: '20px', flexShrink: 0, opacity: faded ? 0.3 : 1 }} />
-)
-
-// ── Phase pill ─────────────────────────────────────────────────────────────────
-
-function PhasePill({ label, color, height }: { label: string; color: string; height: number }) {
+function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div style={{ height, display: 'flex', alignItems: 'center' }}>
-      <span
-        style={{
-          writingMode: 'vertical-rl',
-          transform: 'rotate(180deg)',
-          fontSize: '10px',
-          fontWeight: 500,
-          color: '#fff',
-          whiteSpace: 'nowrap',
-          padding: '4px',
-          borderRadius: '4px',
-          background: color,
-          height: height - 8,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
-      >
-        {label}
-      </span>
+    <section className="rounded-xl border border-line bg-surface p-4">
+      <h2 className="mb-3 text-xs font-semibold tracking-[0.04em] text-text-2 uppercase">{title}</h2>
+      {children}
+    </section>
+  )
+}
+
+function Row({ main, side }: { main: ReactNode; side?: ReactNode }) {
+  return (
+    <div className="grid items-start gap-3 md:grid-cols-[1fr_1fr]">
+      {main}
+      {side ?? <div />}
     </div>
   )
 }
 
-// ── Page ───────────────────────────────────────────────────────────────────────
-
-function PRISMADiagram({ counts }: { counts: PRISMAFlowCounts }) {
-  const totalIdentified = counts.db_records + counts.other_records
+function Diagram({ counts }: { counts: PRISMAFlowCounts }) {
+  const identified = counts.db_records + counts.other_records
   const pending = counts.fulltext_assessed === null
 
   return (
-    <div style={{ display: 'flex', gap: '6px', alignItems: 'flex-start' }}>
-      {/* Phase label column */}
-      <div style={{ display: 'flex', flexDirection: 'column', width: '28px' }}>
-        <PhasePill label="Identification" color="#378ADD" height={88} />
-        <div style={{ height: '8px' }} />
-        <PhasePill label="Screening" color="#639922" height={72} />
-        <div style={{ height: '16px' }} />
-        <PhasePill label="Eligibility" color="#888780" height={72} />
-        <div style={{ height: '16px' }} />
-        <PhasePill label="Included" color="#534AB7" height={64} />
-      </div>
-
-      {/* Flow column */}
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-        {/* Identification */}
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', marginBottom: '4px' }}>
-          <LiveBox
-            label="Records identified"
-            count={totalIdentified}
-            sub={`${formatCount(counts.db_records)} API · ${formatCount(counts.other_records)} uploads`}
-            variant="blue"
-          />
-          <ArrowRight />
-          <LiveBox
-            label="Removed before screening"
-            count={counts.duplicates_removed}
-            sub="Duplicates removed"
-            variant="excl"
-          />
-        </div>
-        <ArrowDown />
-
-        {/* Screening */}
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', marginBottom: '4px' }}>
-          <LiveBox
-            label="Records screened"
-            count={counts.records_screened}
-            sub="Abstract screening"
-            variant="blue"
-          />
-          <ArrowRight />
-          <LiveBox
-            label="Records excluded"
-            count={counts.excluded_screening}
-            sub="Wrong design / population / etc."
-            variant="excl"
-          />
-        </div>
-        <ArrowDown faded={pending} />
-
-        {/* Eligibility */}
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', marginBottom: '4px' }}>
-          {pending ? (
-            <PendingBox label="Assessed for eligibility" sub="Run full-text screening" />
-          ) : (
-            <LiveBox
-              label="Assessed for eligibility"
-              count={counts.fulltext_assessed!}
-              sub="Full-text screening"
-              variant="blue"
+    <div className="flex flex-col gap-3" id="prisma-diagram">
+      <Section title="Identification">
+        <Row
+          main={
+            <FlowBox
+              label="Records identified"
+              count={identified}
+              sub={`${formatCount(counts.db_records)} from databases · ${formatCount(counts.other_records)} from uploads`}
             />
-          )}
-          <ArrowRight faded={pending} />
-          {pending ? (
-            <PendingBox label="Reports excluded" sub="After full-text screening" />
-          ) : (
-            <LiveBox
+          }
+          side={<FlowBox tone="side" label="Duplicates removed" count={counts.duplicates_removed} />}
+        />
+      </Section>
+      <Section title="Screening">
+        <Row
+          main={<FlowBox label="Records screened" count={counts.records_screened} sub="Titles and abstracts" />}
+          side={
+            <FlowBox
+              tone="side"
+              label="Records excluded"
+              count={counts.excluded_screening}
+              sub={`${formatCount(counts.uncertain)} uncertain ones are kept for full text`}
+            />
+          }
+        />
+        <Arrow />
+        <Row
+          main={
+            <FlowBox
+              tone={pending ? 'pending' : 'main'}
+              label="Assessed at full text"
+              count={counts.fulltext_assessed}
+              sub={pending ? 'Appears once full texts are screened' : undefined}
+            />
+          }
+          side={
+            <FlowBox
+              tone={pending ? 'pending' : 'side'}
               label="Reports excluded"
-              count={counts.fulltext_excluded!}
-              sub="With reasons"
-              variant="excl"
+              count={counts.fulltext_excluded}
             />
-          )}
-        </div>
-        <ArrowDown faded={pending} />
-
-        {/* Included */}
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-start' }}>
-          <LiveBox
-            label="Studies included"
-            count={counts.studies_included}
-            sub={pending ? 'Uncertain → full-text review' : undefined}
-            variant="purple"
-          />
-        </div>
-      </div>
+          }
+        />
+      </Section>
+      <Section title="Included">
+        <FlowBox tone="final" label="Studies included in review" count={counts.studies_included} />
+      </Section>
     </div>
+  )
+}
+
+function Check({ ok, children }: { ok: boolean | undefined; children: ReactNode }) {
+  const Icon = ok ? CircleCheck : Circle
+  return (
+    <li className="flex items-start gap-2 text-[13px]">
+      <Icon
+        className={cn('mt-0.5 size-4 shrink-0', ok ? 'text-primary' : 'text-text-3')}
+        aria-hidden="true"
+      />
+      <span className="text-ink">
+        <span className="sr-only">{ok ? 'Done: ' : 'To do: '}</span>
+        {children}
+      </span>
+    </li>
   )
 }
 
 export function PRISMAPage() {
   const { projectId = '' } = useParams()
-  const diagramRef = useRef<HTMLDivElement>(null)
+  const base = `/projects/${projectId}`
+  const { data: counts, isLoading, error, refetch } = usePrismaCounts(projectId)
+  const { data: fulltext } = useFulltextStatus(projectId)
+  const { data: stale } = useStaleCount(projectId)
 
-  const { data: counts, isLoading, error } = useQuery({
-    queryKey: ['prisma', projectId],
-    queryFn: () => api.prisma.counts(projectId),
-    enabled: !!projectId,
-    refetchInterval: 30_000,
-  })
-
-  const handleDownloadSVG = () => {
-    if (!diagramRef.current) return
-    const serializer = new XMLSerializer()
-    const content = serializer.serializeToString(diagramRef.current)
-    const blob = new Blob([content], { type: 'image/svg+xml' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = 'prisma-flow.svg'
-    a.click()
-    URL.revokeObjectURL(url)
-  }
-
-  const handlePrismaS = async () => {
+  async function downloadPrismaS() {
     try {
-      const res = await authFetch(`/projects/${projectId}/export/prisma-s`)
-      if (!res.ok) return
-      const blob = await res.blob()
+      const blob = await api.export_.download(projectId, 'prisma-s')
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
       a.download = 'prisma-s.docx'
       a.click()
       URL.revokeObjectURL(url)
-    } catch {
-      // silent — export endpoint not available yet
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Download failed. Try again.')
     }
   }
 
   return (
-    <div className="lp-page-pad" style={{ padding: '24px' }}>
-      {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: '10px', marginBottom: '4px' }}>
-        <span style={{ fontSize: '16px', fontWeight: 500, color: 'var(--color-text-primary)' }}>
-          PRISMA 2020 flow diagram
-        </span>
-        <span
-          style={{
-            fontSize: '10px',
-            padding: '2px 8px',
-            borderRadius: '99px',
-            background: '#EAF3DE',
-            color: '#27500A',
-          }}
-        >
-          ● Live
-        </span>
-      </div>
-      <p style={{ fontSize: '12px', color: 'var(--color-text-secondary)', marginBottom: '12px' }}>
-        Updates automatically as you search, upload, and screen
-      </p>
+    <div>
+      <PageHeader
+        title="PRISMA flow"
+        description="The PRISMA 2020 flow diagram for your review. It updates as you search, upload and screen."
+        actions={
+          <>
+            <Button variant="outline" onClick={() => window.print()}>
+              <Printer aria-hidden="true" /> Print or save as PDF
+            </Button>
+            <Button variant="outline" onClick={downloadPrismaS}>
+              <Download aria-hidden="true" /> PRISMA-S table (.docx)
+            </Button>
+          </>
+        }
+      />
 
-      {/* Actions */}
-      <div style={{ display: 'flex', gap: '10px', marginBottom: '20px' }}>
-        <button
-          onClick={handleDownloadSVG}
-          style={{
-            fontSize: '12px',
-            padding: '6px 12px',
-            border: '0.5px solid var(--color-border-secondary)',
-            borderRadius: 'var(--border-radius-md)',
-            background: 'transparent',
-            color: 'var(--color-text-primary)',
-            cursor: 'pointer',
-          }}
-        >
-          Download SVG
-        </button>
-        <button
-          onClick={handlePrismaS}
-          style={{
-            fontSize: '12px',
-            padding: '6px 12px',
-            border: '0.5px solid var(--color-border-secondary)',
-            borderRadius: 'var(--border-radius-md)',
-            background: 'transparent',
-            color: 'var(--color-text-primary)',
-            cursor: 'pointer',
-          }}
-        >
-          Include in PRISMA-S .docx
-        </button>
-      </div>
+      {isLoading && (
+        <div className="space-y-3" aria-busy="true">
+          <Skeleton className="h-28" />
+          <Skeleton className="h-40" />
+          <Skeleton className="h-20" />
+        </div>
+      )}
 
-      {/* Diagram */}
-      <div ref={diagramRef} className="lp-scroll-x">
-        {isLoading && (
-          <p style={{ fontSize: '13px', color: 'var(--color-text-secondary)' }}>Loading…</p>
-        )}
-        {error && (
-          <p style={{ fontSize: '13px', color: '#8B5E00' }}>Failed to load PRISMA counts.</p>
-        )}
-        {counts && <PRISMADiagram counts={counts} />}
-      </div>
+      {error && (
+        <Banner
+          tone="error"
+          title="Couldn't load the flow counts"
+          action={
+            <Button variant="outline" size="sm" onClick={() => refetch()}>
+              Try again
+            </Button>
+          }
+        >
+          Nothing was lost. Check your connection and try again.
+        </Banner>
+      )}
+
+      {counts && (
+        <div className="grid items-start gap-4 lg:grid-cols-[1fr_300px]">
+          <Diagram counts={counts} />
+          <aside className="rounded-xl border border-line bg-surface p-4">
+            <h2 className="mb-3 text-base font-semibold text-ink">Before you publish</h2>
+            <ul className="flex flex-col gap-2.5">
+              <Check ok={counts.uncertain === 0 && counts.records_screened > 0}>
+                Every uncertain article has your decision
+                {counts.uncertain > 0 && (
+                  <>
+                    {' '}
+                    (<Link className="text-primary underline" to={`${base}/screening/results`}>
+                      {formatCount(counts.uncertain)} left
+                    </Link>
+                    )
+                  </>
+                )}
+              </Check>
+              <Check ok={fulltext ? fulltext.pending === 0 && fulltext.total > 0 : undefined}>
+                Full texts retrieved
+                {fulltext && fulltext.unavailable > 0 && (
+                  <> ({formatCount(fulltext.unavailable)} need a PDF from you)</>
+                )}
+              </Check>
+              <Check ok={stale ? stale.stale_results === 0 : undefined}>
+                No results out of date with your criteria
+                {stale && stale.stale_results > 0 && <> ({formatCount(stale.stale_results)} to re-screen)</>}
+              </Check>
+            </ul>
+          </aside>
+        </div>
+      )}
     </div>
   )
 }

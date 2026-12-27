@@ -2,13 +2,16 @@ import { Link, useParams } from 'react-router-dom'
 import { FileSearch } from 'lucide-react'
 import { useProject } from '@/hooks/useProjects'
 import { useScreeningResults } from '@/hooks/useScreeningResults'
+import { useFulltextStatus } from '@/hooks/useFulltext'
+import { Banner } from '@/components/common/Banner'
+import { StatCard } from '@/components/common/StatCard'
 import { PageHeader } from '@/components/common/PageHeader'
 import { EmptyState } from '@/components/common/EmptyState'
 import { Skeleton } from '@/components/common/Skeleton'
 import { Button } from '@/components/ui/button'
 import { FulltextRetrievalPanel } from '@/components/fulltext/FulltextRetrievalPanel'
 
-/** Full text step. Temporary page around the existing retrieval UI; redesigned in 17.5. */
+/** Full text step: retrieval stats, what needs the user, then full-text screening. */
 export function FulltextPage() {
   const { projectId = '' } = useParams()
   const base = `/projects/${projectId}`
@@ -18,6 +21,9 @@ export function FulltextPage() {
     page: 1,
     page_size: 1,
   })
+
+  const { data: status } = useFulltextStatus(projectId)
+  const needYou = status ? status.unavailable + status.error : undefined
 
   const header = (
     <PageHeader
@@ -56,6 +62,26 @@ export function FulltextPage() {
   return (
     <div className="space-y-4">
       {header}
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+        <StatCard label="Sought" value={status?.total} hint="Articles kept at abstract screening" />
+        <StatCard label="Retrieved" value={status?.retrieved} tone="include" hint="Open-access full text found" />
+        <StatCard
+          label="Need you"
+          value={needYou}
+          tone={needYou ? 'uncertain' : 'default'}
+          hint="Paywalled or not found"
+        />
+      </div>
+      {needYou !== undefined && needYou > 0 && (
+        <Banner tone="info" title={`${needYou.toLocaleString()} articles need a PDF from you`}>
+          Some full texts are behind a paywall or could not be found. They stay in the review as
+          uncertain: read them through your library and decide on the{' '}
+          <Link to={`${base}/screening/results`} className="font-medium underline">
+            results page
+          </Link>
+          .
+        </Banner>
+      )}
       <FulltextRetrievalPanel projectId={projectId} uncertainCount={uncertainData?.total ?? 0} />
       <p className="text-[13px] text-text-2">
         Decisions from full-text screening appear in{' '}
