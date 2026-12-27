@@ -151,6 +151,7 @@ export interface UploadDryRunOut {
   has_authors: number
   has_doi: number
   sample_titles: string[]
+  suggested_source: string | null
 }
 
 export interface ArticleListOut {
@@ -177,6 +178,15 @@ export interface UploadRecordOut {
   source_label: string | null
   search_strategy_used: string | null
   limits_applied: string | null
+  platform: string | null
+  date_searched: string | null
+}
+
+export interface UploadPatch {
+  source_label?: string | null
+  platform?: string | null
+  date_searched?: string | null
+  search_strategy_used?: string | null
 }
 
 export interface UploadResponseOut {

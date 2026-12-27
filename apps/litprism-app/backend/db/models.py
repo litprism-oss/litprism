@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from constants import ALL_SOURCES
 from sqlalchemy import (
@@ -155,6 +155,8 @@ class UploadRecord(Base):
     source_label: Mapped[str | None] = mapped_column(Text, nullable=True)
     search_strategy_used: Mapped[str | None] = mapped_column(Text, nullable=True)
     limits_applied: Mapped[str | None] = mapped_column(Text, nullable=True)
+    platform: Mapped[str | None] = mapped_column(String, nullable=True)
+    date_searched: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     project: Mapped["Project"] = relationship(back_populates="upload_records")
     search_run: Mapped["SearchRun | None"] = relationship(back_populates="upload_records")

@@ -455,30 +455,47 @@ def _add_source_query_section(doc: Document, sq: SourceQuery) -> None:
     doc.add_paragraph()  # spacer
 
 
+def _not_recorded(paragraph) -> None:
+    paragraph.add_run("not recorded").italic = True
+
+
 def _add_upload_section(doc: Document, upload: UploadRecord) -> None:
-    """Add one uploaded file as a formatted section."""
-    source_label = getattr(upload, "source_label", None) or "Manual search / other source"
-    uploaded_at = upload.uploaded_at
-    date_str = (
-        uploaded_at.strftime("%d %B %Y")
-        if hasattr(uploaded_at, "strftime")
-        else str(uploaded_at)[:10]
-    )
+    """Add one uploaded file as a formatted section; missing PRISMA-S fields say so."""
+    source_label = getattr(upload, "source_label", None)
+    platform = getattr(upload, "platform", None)
+    searched = getattr(upload, "date_searched", None)
     record_count = upload.record_count or 0
 
     header = doc.add_paragraph()
-    header.add_run(source_label).bold = True
-    header.add_run(f"  |  Web interface  |  {date_str}  |  {record_count:,} records")
+    if source_label:
+        header.add_run(source_label).bold = True
+    else:
+        _not_recorded(header)
+    header.add_run("  |  Platform: ")
+    if platform:
+        header.add_run(platform)
+    else:
+        _not_recorded(header)
+    header.add_run("  |  Date searched: ")
+    if searched:
+        header.add_run(
+            searched.strftime("%d %B %Y") if hasattr(searched, "strftime") else str(searched)[:10]
+        )
+    else:
+        _not_recorded(header)
+    header.add_run(f"  |  {record_count:,} records")
     header.add_run(f"  (uploaded file: {upload.filename})").italic = True
 
+    doc.add_paragraph("Query:")
     search_strategy = getattr(upload, "search_strategy_used", None)
+    q_para = doc.add_paragraph()
     if search_strategy:
-        doc.add_paragraph("Query:")
-        q_para = doc.add_paragraph()
         q_run = q_para.add_run(search_strategy)
         q_run.font.name = "Courier New"
         q_run.font.size = Pt(9)
         q_para.paragraph_format.left_indent = Inches(0.5)
+    else:
+        _not_recorded(q_para)
 
     limits = getattr(upload, "limits_applied", None)
     if limits:

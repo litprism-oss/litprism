@@ -9,6 +9,7 @@ PROJECT_CREATED = "project.created"
 CRITERIA_SAVED = "criteria.saved"
 SEARCH_LOCKED = "search.locked"
 UPLOAD_IMPORTED = "upload.imported"
+UPLOAD_EDITED = "upload.edited"
 SCREENING_STARTED = "screening.started"
 SCREENING_PAUSED = "screening.paused"
 SCREENING_RESUMED = "screening.resumed"
@@ -27,6 +28,7 @@ KIND_GROUPS: dict[str, tuple[str, ...]] = {
     "runs": (
         SEARCH_LOCKED,
         UPLOAD_IMPORTED,
+        UPLOAD_EDITED,
         SCREENING_STARTED,
         SCREENING_PAUSED,
         SCREENING_RESUMED,
