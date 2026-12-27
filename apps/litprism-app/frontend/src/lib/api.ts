@@ -1,4 +1,5 @@
 import type {
+  MeOut,
   ProjectOut,
   ProjectCreate,
   ProjectUpdate,
@@ -57,6 +58,9 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  me: {
+    get: () => request<MeOut>('/me'),
+  },
   benchmarks: {
     list: () => request<BenchmarkDatasetOut[]>('/benchmarks'),
     start: (slug: string) =>
