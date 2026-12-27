@@ -319,12 +319,22 @@ class UploadDryRunOut(BaseModel):
     has_authors: int
     has_doi: int
     sample_titles: list[str]
+    suggested_source: str | None = None
 
 
 class UploadMetadata(BaseModel):
     source_label: str | None = None
     search_strategy_used: str | None = None
     limits_applied: str | None = None
+    platform: str | None = None
+    date_searched: date | None = None
+
+
+class UploadPatch(BaseModel):
+    source_label: str | None = None
+    platform: str | None = None
+    date_searched: date | None = None
+    search_strategy_used: str | None = None
 
 
 class UploadRecordOut(BaseModel):
@@ -336,6 +346,8 @@ class UploadRecordOut(BaseModel):
     source_label: str | None
     search_strategy_used: str | None
     limits_applied: str | None
+    platform: str | None = None
+    date_searched: date | None = None
     model_config = ConfigDict(from_attributes=True)
 
 

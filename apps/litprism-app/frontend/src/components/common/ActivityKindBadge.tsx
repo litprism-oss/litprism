@@ -5,6 +5,7 @@ const LABELS: Record<string, string> = {
   'criteria.saved': 'Criteria',
   'search.locked': 'Search',
   'upload.imported': 'Upload',
+  'upload.edited': 'Upload',
   'screening.started': 'Run',
   'screening.paused': 'Run',
   'screening.resumed': 'Run',

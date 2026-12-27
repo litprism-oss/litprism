@@ -1,4 +1,5 @@
 import uuid
+from datetime import date
 from typing import Annotated
 
 from db.engine import get_db
@@ -21,11 +22,12 @@ from services.parsers.exceptions import EmptyFileError, ParseError, PasswordProt
 from services.parsers.nbib import parse as parse_nbib
 from services.parsers.pdf import parse as parse_pdf
 from services.parsers.ris import parse as parse_ris
+from services.source_hint import suggest_source
 from sqlalchemy import insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tasks.enrichment import enrich_articles_task
 
-from api.schemas import UploadDryRunOut, UploadRecordOut, UploadResponseOut
+from api.schemas import UploadDryRunOut, UploadPatch, UploadRecordOut, UploadResponseOut
 
 DB = Annotated[AsyncSession, Depends(get_db)]
 
@@ -72,6 +74,8 @@ async def upload_references(
     source_label: str | None = Form(None),
     search_strategy_used: str | None = Form(None),
     limits_applied: str | None = Form(None),
+    platform: str | None = Form(None),
+    date_searched: Annotated[date | None, Form()] = None,
 ) -> UploadDryRunOut | UploadResponseOut:
     # 1. Load project (404 if not found)
     project = await db.get(Project, project_id)
@@ -148,6 +152,7 @@ async def upload_references(
             has_authors=sum(1 for r in parsed if r.authors),
             has_doi=sum(1 for r in parsed if r.doi),
             sample_titles=[r.title for r in sample if r.title],
+            suggested_source=suggest_source(content, filename, ext),
         )
 
     # 8. Deduplicate against existing articles
@@ -170,6 +175,8 @@ async def upload_references(
         source_label=source_label,
         search_strategy_used=search_strategy_used,
         limits_applied=limits_applied,
+        platform=platform,
+        date_searched=date_searched,
     )
     db.add(upload_record)
     await db.flush()
@@ -236,6 +243,8 @@ async def upload_references(
             "records": len(parsed),
             "new": len(new_article_ids),
             "source_label": source_label,
+            "platform": platform,
+            "date_searched": date_searched.isoformat() if date_searched else None,
         },
     )
     await db.commit()
@@ -294,3 +303,33 @@ async def list_uploads(
     )
     records = result.scalars().all()
     return [UploadRecordOut.model_validate(r) for r in records]
+
+
+@router.patch("/{project_id}/uploads/{upload_id}", response_model=UploadRecordOut)
+async def patch_upload(
+    project_id: str,
+    upload_id: str,
+    body: UploadPatch,
+    db: DB,
+    user: CurrentUser,
+) -> UploadRecordOut:
+    record = await db.get(UploadRecord, upload_id)
+    if record is None or record.project_id != project_id:
+        raise HTTPException(status_code=404, detail="Upload not found")
+    changes = body.model_dump(exclude_unset=True)
+    for field, value in changes.items():
+        setattr(record, field, value.strip() or None if isinstance(value, str) else value)
+    await activity.record(
+        db,
+        project_id,
+        activity.UPLOAD_EDITED,
+        f"Edited source details of {record.filename}.",
+        user_id=user.id,
+        detail={
+            "upload_id": upload_id,
+            "fields": sorted(changes),
+        },
+    )
+    await db.commit()
+    await db.refresh(record)
+    return UploadRecordOut.model_validate(record)

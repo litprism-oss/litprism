@@ -527,6 +527,7 @@ PROJECT_ROUTES = [
     ("POST", "/screening/fulltext-run"),
     ("POST", "/upload"),
     ("GET", "/uploads"),
+    ("PATCH", "/uploads/{upload_id}"),
     ("GET", "/prisma-counts"),
     ("GET", "/export/csv"),
     ("GET", "/export/prisma-s"),

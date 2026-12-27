@@ -10,3 +10,35 @@ export function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
+
+export const DATABASE_OPTIONS = [
+  'PubMed',
+  'MEDLINE',
+  'Embase',
+  'Scopus',
+  'Web of Science',
+  'CINAHL',
+  'PsycINFO',
+  'Cochrane Library',
+  'ClinicalTrials.gov',
+]
+
+export const OTHER = '__other__'
+
+export interface SourceDetails {
+  database: string
+  platform: string
+  dateSearched: string
+  searchString: string
+}
+
+export const EMPTY_SOURCE: SourceDetails = {
+  database: '',
+  platform: '',
+  dateSearched: '',
+  searchString: '',
+}
+
+export function todayISO() {
+  return new Date().toISOString().slice(0, 10)
+}

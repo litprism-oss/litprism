@@ -11,6 +11,7 @@ import type {
   ArticleListOut,
   ArticleWithResultListOut,
   UploadRecordOut,
+  UploadPatch,
   UploadResponseOut,
   UploadDryRunOut,
   ArticleCountsOut,
@@ -130,6 +131,11 @@ export const api = {
       }),
     list: (projectId: string) =>
       request<UploadRecordOut[]>(`/projects/${projectId}/uploads`),
+    update: (projectId: string, uploadId: string, body: UploadPatch) =>
+      request<UploadRecordOut>(`/projects/${projectId}/uploads/${uploadId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }),
     /** Parse the file without saving anything, so the user can check it first. */
     dryRun: async (projectId: string, file: File): Promise<UploadDryRunOut> => {
       const form = new FormData()

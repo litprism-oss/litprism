@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/lib/api'
+import type { UploadPatch } from '@/lib/types'
 
 export function useUploadFile(projectId: string) {
   const qc = useQueryClient()
@@ -25,5 +26,17 @@ export function useUploads(projectId: string) {
 export function useUploadDryRun(projectId: string) {
   return useMutation({
     mutationFn: (file: File) => api.upload.dryRun(projectId, file),
+  })
+}
+
+export function useUpdateUpload(projectId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ uploadId, body }: { uploadId: string; body: UploadPatch }) =>
+      api.upload.update(projectId, uploadId, body),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['uploads', projectId] })
+      qc.invalidateQueries({ queryKey: ['activity', projectId] })
+    },
   })
 }
