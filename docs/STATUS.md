@@ -62,7 +62,7 @@ The canonical product spec is `docs/litprism-spec-v7.md` (local only).
 | 18.3 — Upload source details | — | Database, platform, date searched, string for PRISMA-S | ✅ Built (PR #101) |
 | 18.4 — Calibrate | — | Saved pilot sample, user's call first, kappa | ✅ Built (PR #102) |
 | 18.5 — Spot-check | — | Random sample of model excludes, verdicts, miss-rate estimate | ✅ Built (PR #103) |
-| 18.6 — Reporting AI use | — | PRISMA automation/human split, methods text, readiness checklist | 🚧 Building (started 2026-12-27 10:40Z) |
+| 18.6 — Reporting AI use | — | PRISMA automation/human split, methods text, readiness checklist | ✅ Built (PR #104) |
 ---
 
 
