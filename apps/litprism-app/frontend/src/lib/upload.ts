@@ -1,3 +1,5 @@
+import { localDateISO } from '@/lib/dates'
+
 export const ACCEPTED_EXTENSIONS = ['.ris', '.nbib', '.txt', '.bib', '.csv', '.xlsx', '.pdf']
 
 export function getExtension(filename: string): string {
@@ -39,6 +41,7 @@ export const EMPTY_SOURCE: SourceDetails = {
   searchString: '',
 }
 
-export function todayISO() {
-  return new Date().toISOString().slice(0, 10)
+/** Today's local calendar date (`YYYY-MM-DD`), not the UTC date. */
+export function todayISO(now: Date = new Date()) {
+  return localDateISO(now)
 }

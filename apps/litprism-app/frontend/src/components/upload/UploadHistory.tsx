@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { EditUploadDialog } from '@/components/upload/EditUploadDialog'
 import type { UploadRecordOut } from '@/lib/types'
 import { formatDate } from '@/lib/utils'
+import { formatDateOnly } from '@/lib/dates'
 
 interface UploadHistoryProps {
   projectId: string
@@ -46,7 +47,7 @@ export function UploadHistory({ projectId, uploads }: UploadHistoryProps) {
                 {u.record_count.toLocaleString()}
               </td>
               <td className="px-4 py-3 whitespace-nowrap text-text-2">
-                {u.date_searched ? formatDate(u.date_searched) : <em>not recorded</em>}
+                {u.date_searched ? formatDateOnly(u.date_searched) : <em>not recorded</em>}
               </td>
               <td className="px-4 py-3 whitespace-nowrap text-text-2">{formatDate(u.uploaded_at)}</td>
               <td className="px-4 py-3 text-right">
