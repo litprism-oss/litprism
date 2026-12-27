@@ -55,7 +55,8 @@ The canonical product spec is `docs/litprism-spec-v7.md` (local only).
 | 17.2 — App shell + workflow order | PR 94 | TopNav, 5-step sidebar, phone tab bar, criteria-before-search order | ✅ Built (PR #94) |
 | 17.3 — Start pages | PR 95 | Sign in, dashboard, 3-step new-review wizard, overview | ✅ Built (PR #95) |
 | 17.4 — Find pages | — | Search builder, search progress, upload check, articles | ✅ Built (PR #96) |
-| 17.5 — Screen + report pages | — | Criteria, screening, results, full text, PRISMA, export, labels, all states, legacy CSS removed | 🚧 Building (started 2026-12-27 09:55Z) |
+| 17.5a — Criteria + screening + results | — | Criteria editor + versions diff, screening setup/progress, results with keyboard review | 🔍 PR open |
+| 17.5b — Full text + report pages | — | Full text, PRISMA, export, labels, all states, legacy CSS removed | ⏳ |
 | 18.1 — Audit trail | — | activity_events, prompt version, overridden_by, Activity page, audit CSV | ⏳ |
 | 18.2 — Full-text reasons | — | Required exclusion reason, not-retrievable, PRISMA reasons | ⏳ |
 | 18.3 — Upload source details | — | Database, platform, date searched, string for PRISMA-S | ⏳ |
@@ -99,7 +100,8 @@ Read only the current session's doc; older ones describe superseded states.
 | 17.2 | `docs/litprism-session17.2-ui-shell.md` | `feat/ui-shell` |
 | 17.3 | `docs/litprism-session17.3-ui-start.md` | `feat/ui-start` |
 | 17.4 | `docs/litprism-session17.4-ui-find.md` | `feat/ui-find` |
-| 17.5 | `docs/litprism-session17.5-ui-screen-report.md` | `feat/ui-screen-report` |
+| 17.5a | `docs/litprism-session17.5-ui-screen-report.md` (criteria, screening, results) | `feat/ui-screen` |
+| 17.5b | `docs/litprism-session17.5-ui-screen-report.md` (full text, PRISMA, export, labels, states, cleanup) | `feat/ui-report` |
 | 18.1 | `docs/litprism-session18.1-audit-log.md` | `feat/audit-log` |
 | 18.2 | `docs/litprism-session18.2-fulltext-reasons.md` | `feat/fulltext-reasons` |
 | 18.3 | `docs/litprism-session18.3-upload-prisma-s.md` | `feat/upload-prisma-s` |

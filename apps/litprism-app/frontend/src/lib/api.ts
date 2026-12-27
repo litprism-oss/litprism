@@ -17,6 +17,8 @@ import type {
   DuplicateListOut,
   PRISMAFlowCounts,
   CriteriaOut,
+  CriteriaCreate,
+  StaleCountOut,
   ScreeningRunOut,
   ScreeningRunCreate,
   ScreeningPreviewResult,
@@ -195,7 +197,9 @@ export const api = {
       request<CriteriaOut>(`/projects/${projectId}/criteria`),
     history: (projectId: string) =>
       request<CriteriaOut[]>(`/projects/${projectId}/criteria/history`),
-    create: (projectId: string, body: { inclusion: string[]; exclusion: string[] }) =>
+    staleCount: (projectId: string) =>
+      request<StaleCountOut>(`/projects/${projectId}/screening/stale-count`),
+    create: (projectId: string, body: CriteriaCreate) =>
       request<CriteriaOut>(`/projects/${projectId}/criteria`, {
         method: 'POST',
         body: JSON.stringify(body),

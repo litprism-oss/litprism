@@ -1,63 +1,43 @@
-import type { CriteriaHitOut, CriteriaAssessment } from '@/lib/types'
+import { Check, CircleHelp, X } from 'lucide-react'
+import { cn } from '@/lib/utils'
+import type { CriteriaAssessment, CriteriaHitOut } from '@/lib/types'
 
-const ASSESSMENT_ICONS: Record<CriteriaAssessment, string> = {
-  confirmed:    '✓',
-  refuted:      '✕',
-  unassessable: '?',
+const ASSESSMENT: Record<
+  CriteriaAssessment,
+  { icon: typeof Check; label: string; className: string }
+> = {
+  confirmed: { icon: Check, label: 'Met', className: 'text-include-fg' },
+  refuted: { icon: X, label: 'Not met', className: 'text-exclude-fg' },
+  unassessable: { icon: CircleHelp, label: 'Unclear', className: 'text-uncertain-fg' },
 }
 
-const ASSESSMENT_COLOURS: Record<CriteriaAssessment, string> = {
-  confirmed:    '#27500A',
-  refuted:      '#791F1F',
-  unassessable: '#633806',
-}
-
-const TYPE_LABELS: Record<'inclusion' | 'exclusion', string> = {
-  inclusion: 'included',
-  exclusion: 'excluded',
-}
-
-interface CriteriaHitRowProps {
-  hit: CriteriaHitOut
-}
-
-export function CriteriaHitRow({ hit }: CriteriaHitRowProps) {
-  const colour = ASSESSMENT_COLOURS[hit.assessment]
-  const icon   = ASSESSMENT_ICONS[hit.assessment]
+/** One criterion with the model's verdict and the quote it relied on. */
+export function CriteriaHitRow({ hit }: { hit: CriteriaHitOut }) {
+  const { icon: Icon, label, className } = ASSESSMENT[hit.assessment]
 
   return (
-    <div style={{ display: 'flex', gap: 10, padding: '8px 0', borderBottom: '0.5px solid var(--color-border-tertiary)' }}>
-      <div style={{ width: 16, flexShrink: 0, color: colour, fontWeight: 600, fontSize: 13 }}>
-        {icon}
-      </div>
-      <div style={{ flex: 1 }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 2 }}>
-          <span style={{ fontSize: 11, color: 'var(--color-text-secondary)', width: 52, flexShrink: 0 }}>
-            {TYPE_LABELS[hit.criterion_type]}
+    <li className="flex gap-3 border-b border-line py-3 last:border-b-0">
+      <Icon className={cn('mt-0.5 size-4 shrink-0', className)} aria-hidden="true" />
+      <div className="min-w-0 flex-1">
+        <p className="text-[13px] text-ink">
+          <span className="mr-2 text-xs text-text-2">
+            {hit.criterion_type === 'inclusion' ? 'Include if' : 'Exclude if'}
           </span>
-          <span style={{ fontSize: 13, color: 'var(--color-text-primary)', flex: 1 }}>
-            {hit.criterion}
-          </span>
-          <span style={{ fontSize: 11, color: colour, flexShrink: 0 }}>
-            {hit.assessment}
-          </span>
-        </div>
+          {hit.criterion}
+        </p>
+        <p className={cn('text-xs font-semibold', className)}>{label}</p>
         {hit.supporting_quote && (
-          <p style={{ margin: 0, fontSize: 12, color: 'var(--color-text-secondary)', fontStyle: 'italic', paddingLeft: 60 }}>
-            "{hit.supporting_quote}"
+          <blockquote className="mt-1 border-l-2 border-line-strong pl-3 text-[13px] text-text-2 italic">
+            “{hit.supporting_quote}”
             {hit.quote_location && (
-              <span style={{ fontStyle: 'normal', marginLeft: 6, fontSize: 11 }}>
-                [{hit.quote_location}]
-              </span>
+              <span className="ml-2 text-xs not-italic text-text-3">from the {hit.quote_location}</span>
             )}
-          </p>
+          </blockquote>
         )}
         {hit.assessment === 'unassessable' && hit.unassessable_reason && (
-          <p style={{ margin: 0, fontSize: 12, color: ASSESSMENT_COLOURS.unassessable, paddingLeft: 60 }}>
-            {hit.unassessable_reason}
-          </p>
+          <p className="mt-1 text-[13px] text-uncertain-fg">{hit.unassessable_reason}</p>
         )}
       </div>
-    </div>
+    </li>
   )
 }

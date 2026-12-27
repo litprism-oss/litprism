@@ -1,378 +1,302 @@
-import { useState } from 'react'
-import { Link, useParams, useSearchParams, useNavigate } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { SearchX } from 'lucide-react'
+import { toast } from 'sonner'
 import { useScreeningRuns } from '@/hooks/useScreening'
-import { useScreeningResults } from '@/hooks/useScreeningResults'
+import { useAllScreeningResults, useOverrideDecision } from '@/hooks/useScreeningResults'
 import { useCriteriaHistory } from '@/hooks/useCriteria'
-import { ResultsTable } from '@/components/screening/ResultsTable'
-import { ExportPanel } from '@/components/export/ExportPanel'
-import { Banner } from '@/components/common/Banner'
-import { Button } from '@/components/ui/button'
-import { useProjects } from '@/hooks/useProjects'
-import { api } from '@/lib/api'
 import { useIsMobile } from '@/hooks/useIsMobile'
-import type { ScreeningDecision } from '@/lib/types'
+import { api } from '@/lib/api'
+import { TAB_LABELS, TAB_ORDER, countTabs, criteriaSummary, filterAndSort, type ResultsTab } from '@/lib/results'
+import { PageHeader } from '@/components/common/PageHeader'
+import { Banner } from '@/components/common/Banner'
+import { EmptyState } from '@/components/common/EmptyState'
+import { SkeletonTable } from '@/components/common/Skeleton'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { DecisionBadge } from '@/components/screening/DecisionBadge'
+import { ResultDetail } from '@/components/screening/ResultDetail'
+import { cn } from '@/lib/utils'
 
-type FilterTab = 'all' | ScreeningDecision
-
-function formatTime(iso: string) {
-  return (
-    new Date(iso).toLocaleTimeString('en-GB', {
-      hour: '2-digit',
-      minute: '2-digit',
-      timeZone: 'UTC',
-    }) + ' UTC'
-  )
-}
+type Sort = 'confidence' | 'confidence-desc' | 'title'
 
 export function ScreeningResultsPage() {
   const { projectId = '' } = useParams()
-  const [searchParams] = useSearchParams()
+  const [params] = useSearchParams()
   const navigate = useNavigate()
   const qc = useQueryClient()
-  const [activeTab, setActiveTab] = useState<FilterTab>('all')
-  const [exportOpen, setExportOpen] = useState(false)
   const isMobile = useIsMobile()
-
-  const runId = searchParams.get('run_id')
-
-  const { data: projects } = useProjects()
-  const project = projects?.find(p => p.id === projectId)
+  const base = `/projects/${projectId}`
 
   const { data: runs } = useScreeningRuns(projectId)
-  const { data: criteriaHistory } = useCriteriaHistory(projectId)
+  const { data: history } = useCriteriaHistory(projectId)
+  const runId = params.get('run_id')
+  const run = runId
+    ? runs?.find((r) => r.id === runId)
+    : [...(runs ?? [])]
+        .filter((r) => r.stage === 'abstract' && r.screened_count > 0)
+        .sort((a, b) => b.created_at.localeCompare(a.created_at))[0]
+  const version = history?.find((c) => c.id === run?.criteria_id)?.version
 
-  // Target run: explicit run_id param, or latest completed
-  const targetRun = runId
-    ? runs?.find(r => r.id === runId)
-    : runs
-        ?.filter(r => r.status === 'completed')
-        .sort(
-          (a, b) =>
-            new Date(b.completed_at ?? 0).getTime() - new Date(a.completed_at ?? 0).getTime(),
-        )[0]
+  const { data: items, isLoading, error } = useAllScreeningResults(projectId, run?.id, !!runs)
+  const override = useOverrideDecision(projectId)
 
-  const criteriaVersion = criteriaHistory?.find(c => c.id === targetRun?.criteria_id)?.version
+  const initialTab = params.get('tab') as ResultsTab | null
+  const [tab, setTab] = useState<ResultsTab>(initialTab && TAB_ORDER.includes(initialTab) ? initialTab : 'review')
+  const [query, setQuery] = useState('')
+  const [sort, setSort] = useState<Sort>('confidence')
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
 
-  const resumeMutation = useMutation({
-    mutationFn: () => api.screening.resume(projectId, targetRun!.id),
+  const counts = useMemo(() => countTabs(items ?? []), [items])
+  const list = useMemo(() => filterAndSort(items ?? [], tab, query, sort), [items, tab, query, sort])
+  // On desktop something is always selected; on a phone the list is shown until the user picks.
+  const selected = list.find((a) => a.id === selectedId) ?? (isMobile ? undefined : list[0])
+
+  const retry = useMutation({
+    mutationFn: () => api.screening.retryFailed(projectId, run!.id),
     onSuccess: () => {
-      navigate(`/projects/${projectId}/screening`)
-      qc.invalidateQueries({ queryKey: ['screeningRuns', projectId] })
-    },
-  })
-
-  // Per-decision counts scoped to the target run
-  const runParam = targetRun?.id ? { run_id: targetRun.id } : undefined
-  const { data: includeData } = useScreeningResults(projectId, {
-    ...runParam,
-    decision: 'include',
-    page: 1,
-    page_size: 1,
-  })
-  const { data: excludeData } = useScreeningResults(projectId, {
-    ...runParam,
-    decision: 'exclude',
-    page: 1,
-    page_size: 1,
-  })
-  const { data: uncertainData } = useScreeningResults(projectId, {
-    ...runParam,
-    decision: 'uncertain',
-    page: 1,
-    page_size: 1,
-  })
-  const { data: errorData } = useScreeningResults(projectId, {
-    ...runParam,
-    decision: 'error',
-    page: 1,
-    page_size: 1,
-  })
-
-  const retryMutation = useMutation({
-    mutationFn: () => api.screening.retryFailed(projectId, targetRun!.id),
-    onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ['screeningRuns', projectId] })
       qc.invalidateQueries({ queryKey: ['screeningResults', projectId] })
-      navigate(`/projects/${projectId}/screening?run_id=${data.run_id}`)
+      toast.success('Retrying the failed articles.')
+      navigate(`${base}/screening`)
     },
+    onError: (e) => toast.error(e.message),
+  })
+  const resume = useMutation({
+    mutationFn: () => api.screening.resume(projectId, run!.id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['screeningRuns', projectId] })
+      navigate(`${base}/screening`)
+    },
+    onError: (e) => toast.error(e.message),
   })
 
-  const STATS = [
-    { label: 'Include',  count: includeData?.total,  colour: '#27500A' },
-    { label: 'Exclude',  count: excludeData?.total,  colour: '#791F1F' },
-    { label: 'Uncertain', count: uncertainData?.total, colour: '#633806' },
-    { label: 'Failed',   count: errorData?.total,    colour: '#791F1F' },
-  ]
+  function decide(decision: 'include' | 'exclude' | 'uncertain', note: string) {
+    if (!selected || override.isPending) return
+    const idx = list.findIndex((a) => a.id === selected.id)
+    const next = list[idx + 1] ?? list[idx - 1]
+    override.mutate(
+      { articleId: selected.id, decision, note: note || undefined },
+      {
+        onSuccess: () => {
+          toast.success(`Marked as ${decision === 'uncertain' ? 'needs full text' : decision}.`)
+          setSelectedId(isMobile ? null : (next?.id ?? null))
+        },
+        onError: (e) => toast.error(`${e.message}. Your decision was not saved.`),
+      },
+    )
+  }
 
-  const isCancelled = targetRun?.status === 'cancelled' || targetRun?.status === 'paused'
-  const hasActiveRun = runs?.some(r => r.status === 'running' || r.status === 'pending')
-  const stageLabel =
-    targetRun?.stage === 'abstract' ? 'Abstract screening' : 'Full-text screening'
+  // Keyboard shortcuts, active only on this page and never while typing.
+  const keys = useRef({ list, selected, decide })
+  useEffect(() => {
+    keys.current = { list, selected, decide }
+  })
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      const el = e.target as HTMLElement | null
+      if (el?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
+      const { list, selected, decide } = keys.current
+      const i = selected ? list.findIndex((a) => a.id === selected.id) : -1
+      const k = e.key.toLowerCase()
+      if (k === '/') {
+        e.preventDefault()
+        searchRef.current?.focus()
+      } else if (k === 'j' && list.length) setSelectedId(list[Math.min(i + 1, list.length - 1)].id)
+      else if (k === 'k' && list.length) setSelectedId(list[Math.max(i - 1, 0)].id)
+      else if (k === 'i' && selected) decide('include', '')
+      else if (k === 'e' && selected) decide('exclude', '')
+      else if (k === 'f' && selected) decide('uncertain', '')
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const paused = run && (run.status === 'paused' || run.status === 'cancelled')
+  const screened = run?.screened_count ?? 0
+
+  if (runs && !run) {
+    return (
+      <div>
+        <PageHeader title="Review results" />
+        <EmptyState
+          icon={SearchX}
+          title="Nothing to review yet"
+          description="Results appear here after the model has screened some articles."
+          actions={
+            <Button asChild>
+              <Link to={`${base}/screening`}>Go to screening</Link>
+            </Button>
+          }
+        />
+      </div>
+    )
+  }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      {/* Page header */}
-      <div className="lp-page-pad" style={{ padding: '20px 24px 0' }}>
-        <p
-          style={{
-            fontSize: 15,
-            fontWeight: 500,
-            color: 'var(--color-text-primary)',
-            margin: '0 0 2px',
-          }}
-        >
-          Screening results{targetRun && ` — ${stageLabel}`}
-        </p>
-        {targetRun && (
-          <p style={{ fontSize: 12, color: 'var(--color-text-secondary)', margin: 0 }}>
-            {isCancelled
-              ? `Paused · ${targetRun.screened_count ?? 0} / ${targetRun.total_articles} articles screened`
-              : targetRun.completed_at
-                ? `Completed ${formatTime(targetRun.completed_at)} · ${targetRun.total_articles.toLocaleString()} articles`
-                : null}
-            {criteriaVersion != null && ` · Criteria v${criteriaVersion}`}
-          </p>
-        )}
-      </div>
+    <div>
+      <PageHeader
+        title="Review results"
+        description={
+          <>
+            {screened.toLocaleString()} of {(run?.total_articles ?? 0).toLocaleString()} screened
+            {version != null && ` · criteria v${version}`}. The model is reviewer 1; you are reviewer 2.
+          </>
+        }
+        actions={
+          <>
+            <Button asChild variant="outline">
+              <Link to={`${base}/label-check`}>Check against my labels</Link>
+            </Button>
+            <Button asChild variant="outline">
+              <Link to={`${base}/export`}>Export</Link>
+            </Button>
+          </>
+        }
+      />
 
-      <div className="lp-page-pad" style={{ padding: '8px 24px 0' }}>
-        <button
-          onClick={() => navigate(`/projects/${projectId}/label-check`)}
-          style={{
-            background: 'none',
-            border: 'none',
-            padding: 0,
-            fontSize: 12,
-            color: 'var(--color-text-info, #0C447C)',
-            cursor: 'pointer',
-            fontFamily: 'inherit',
-          }}
-        >
-          Check the AI against my own labels →
-        </button>
-      </div>
-
-      {/* Cancelled run banner */}
-      {isCancelled && !hasActiveRun && (
-        <div
-          style={{
-            background: '#FAEEDA',
-            border: '0.5px solid #633806',
-            borderRadius: 'var(--border-radius-md)',
-            padding: '12px 16px',
-            margin: '16px 24px 0',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-          }}
-        >
-          <div>
-            <p style={{ fontSize: 13, fontWeight: 500, color: '#633806', margin: 0 }}>
-              This screening run was paused
-            </p>
-            <p style={{ fontSize: 12, color: '#633806', marginTop: 2, marginBottom: 0 }}>
-              {targetRun.screened_count ?? 0} of {targetRun.total_articles} articles were
-              screened before stopping. Remaining{' '}
-              {targetRun.total_articles - (targetRun.screened_count ?? 0)} articles have no
-              decision.
-            </p>
-          </div>
-          <div style={{ display: 'flex', gap: 8, flexShrink: 0, marginLeft: 16 }}>
-            <button
-              onClick={() => resumeMutation.mutate()}
-              disabled={resumeMutation.isPending}
-              style={{
-                fontSize: 13,
-                background: 'var(--color-text-primary)',
-                color: 'var(--color-background-primary)',
-                border: 'none',
-                padding: '6px 14px',
-                borderRadius: 'var(--border-radius-md)',
-                cursor: 'pointer',
-              }}
-            >
-              Resume screening →
-            </button>
-            <button
-              onClick={() => navigate(`/projects/${projectId}/screening`)}
-              style={{
-                fontSize: 13,
-                background: 'transparent',
-                border: '0.5px solid var(--color-border-secondary)',
-                padding: '6px 14px',
-                borderRadius: 'var(--border-radius-md)',
-                cursor: 'pointer',
-                color: 'var(--color-text-primary)',
-              }}
-            >
-              Start fresh
-            </button>
-          </div>
+      {paused && (
+        <div className="mb-4">
+          <Banner
+            tone="warning"
+            title="This run was paused"
+            action={
+              <Button size="sm" onClick={() => resume.mutate()} disabled={resume.isPending}>
+                {resume.isPending ? 'Resuming…' : 'Resume screening'}
+              </Button>
+            }
+          >
+            {screened.toLocaleString()} of {run.total_articles.toLocaleString()} articles have a decision.
+            The rest have none yet and are not excluded.
+          </Banner>
         </div>
       )}
 
-      {/* Two-column body */}
-      <div
-        className="lp-page-pad lp-stack"
-        style={{
-          display: 'flex',
-          gap: 0,
-          flex: 1,
-          padding: '20px 24px',
-          alignItems: 'flex-start',
-        }}
-      >
-        {/* Left sidebar — summary + export (phone only; desktop uses tiles above the list) */}
-        {isMobile && (
-        <div className="lp-side" style={{ width: 160, flexShrink: 0, marginRight: 24 }}>
-          <div className="lp-stats-row">
-          {STATS.map(({ label, count, colour }) => (
-            <div key={label} style={{ marginBottom: 14 }}>
-              <p style={{ fontSize: 12, color: 'var(--color-text-secondary)', margin: '0 0 2px' }}>
-                {label}
-              </p>
-              <p style={{ fontSize: 22, fontWeight: 500, color: colour, margin: 0 }}>
-                {count != null ? count.toLocaleString() : '—'}
-              </p>
-            </div>
-          ))}
-          </div>
-
-          <hr
-            style={{
-              border: 'none',
-              borderTop: '0.5px solid var(--color-border-tertiary)',
-              margin: '16px 0',
+      <div role="tablist" aria-label="Results" className="mb-4 flex gap-1 overflow-x-auto border-b border-line">
+        {TAB_ORDER.map((t) => (
+          <button
+            key={t}
+            role="tab"
+            type="button"
+            id={`tab-${t}`}
+            aria-selected={tab === t}
+            aria-controls="results-panel"
+            tabIndex={tab === t ? 0 : -1}
+            onClick={() => {
+              setTab(t)
+              setSelectedId(null)
             }}
-          />
+            onKeyDown={(e) => {
+              const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
+              if (!d) return
+              const next = TAB_ORDER[(TAB_ORDER.indexOf(t) + d + TAB_ORDER.length) % TAB_ORDER.length]
+              setTab(next)
+              setSelectedId(null)
+              document.getElementById(`tab-${next}`)?.focus()
+            }}
+            className={cn(
+              'min-h-11 shrink-0 cursor-pointer border-b-2 px-3 text-sm font-medium whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              tab === t ? 'border-primary text-primary' : 'border-transparent text-text-2 hover:text-ink',
+            )}
+          >
+            {TAB_LABELS[t]}{' '}
+            <span className="tabular-nums">({(counts[t] ?? 0).toLocaleString()})</span>
+          </button>
+        ))}
+      </div>
 
-          <ExportPanel projectId={projectId} projectName={project?.name} />
-        </div>
+      <div id="results-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
+        {tab === 'review' && counts.review > 0 && (
+          <p className="mb-3 text-[13px] text-text-2">
+            The model was unsure about these. They are kept, not excluded, until you decide.
+          </p>
+        )}
+        {tab === 'error' && counts.error > 0 && (
+          <div className="mb-4">
+            <Banner
+              tone="error"
+              title={`${counts.error.toLocaleString()} ${counts.error === 1 ? 'article' : 'articles'} could not be screened`}
+              action={
+                <Button size="sm" onClick={() => retry.mutate()} disabled={retry.isPending}>
+                  {retry.isPending ? 'Retrying…' : 'Retry failed'}
+                </Button>
+              }
+            >
+              This is usually a rate limit. They have no decision yet. Retrying only re-sends these.
+            </Banner>
+          </div>
         )}
 
-        {/* Right — results table */}
-        <div style={{ flex: 1, minWidth: 0 }}>
-          {!isMobile && (
-            <>
-              <div style={{ display: 'flex', alignItems: 'stretch', gap: 12, marginBottom: 16 }}>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 12, flex: 1 }}>
-                  {STATS.map(({ label, count, colour }) => (
-                    <div
-                      key={label}
-                      style={{
-                        background: 'var(--color-background-primary)',
-                        border: '0.5px solid var(--color-border-tertiary)',
-                        borderRadius: 'var(--border-radius-lg)',
-                        padding: '12px 16px',
-                      }}
-                    >
-                      <p style={{ fontSize: 12, color: 'var(--color-text-secondary)', margin: '0 0 2px' }}>{label}</p>
-                      <p style={{ fontSize: 24, fontWeight: 500, color: colour, margin: 0 }}>
-                        {count != null ? count.toLocaleString() : '—'}
-                      </p>
-                    </div>
-                  ))}
+        {isLoading || !runs ? (
+          <SkeletonTable rows={6} />
+        ) : error ? (
+          <Banner tone="error" title="Couldn't load the results">
+            {error.message}. Your decisions are safe. Reload the page to try again.
+          </Banner>
+        ) : isMobile && selected ? (
+          <ResultDetail key={selected.id} article={selected} pending={override.isPending} onDecide={decide} onBack={() => setSelectedId(null)} />
+        ) : (
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+            <section aria-label="Articles">
+              <div className="mb-3 flex flex-wrap gap-2">
+                <div className="min-w-0 flex-1 basis-48">
+                  <label htmlFor="results-search" className="sr-only">Search titles</label>
+                  <Input id="results-search" ref={searchRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search titles  ( / )" className="min-h-10" />
                 </div>
-                <button
-                  onClick={() => setExportOpen((o) => !o)}
-                  aria-expanded={exportOpen}
-                  style={{
-                    flexShrink: 0,
-                    padding: '0 16px',
-                    fontSize: 13,
-                    fontFamily: 'inherit',
-                    cursor: 'pointer',
-                    borderRadius: 'var(--border-radius-lg)',
-                    background: exportOpen ? 'var(--color-text-primary)' : 'var(--color-background-primary)',
-                    color: exportOpen ? 'var(--color-background-primary)' : 'var(--color-text-primary)',
-                    border: '0.5px solid var(--color-border-secondary)',
-                  }}
-                >
-                  Export {exportOpen ? '▴' : '▾'}
-                </button>
+                <div>
+                  <label htmlFor="results-sort" className="sr-only">Sort by</label>
+                  <select id="results-sort" value={sort} onChange={(e) => setSort(e.target.value as Sort)} className="min-h-10 rounded-lg border border-line-strong bg-surface px-2 text-sm text-ink">
+                    <option value="confidence">Lowest confidence first</option>
+                    <option value="confidence-desc">Highest confidence first</option>
+                    <option value="title">Title A–Z</option>
+                  </select>
+                </div>
               </div>
-              {exportOpen && (
-                <div
-                  style={{
-                    background: 'var(--color-background-primary)',
-                    border: '0.5px solid var(--color-border-tertiary)',
-                    borderRadius: 'var(--border-radius-lg)',
-                    padding: 16,
-                    marginBottom: 16,
-                  }}
-                >
-                  <ExportPanel projectId={projectId} projectName={project?.name} />
-                </div>
+              {list.length === 0 ? (
+                <EmptyState
+                  icon={SearchX}
+                  title={query ? 'No titles match your search' : tab === 'review' ? 'Nothing left to review' : 'Nothing here'}
+                  description={query ? 'Try fewer words.' : tab === 'review' ? 'Every uncertain article has a decision. Well done.' : 'No articles have this decision.'}
+                />
+              ) : (
+                <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
+                  {list.map((a) => {
+                    const r = a.screening_result!
+                    const on = selected?.id === a.id
+                    return (
+                      <li key={a.id}>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedId(a.id)}
+                          aria-current={on ? 'true' : undefined}
+                          className={cn('block min-h-14 w-full cursor-pointer px-4 py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring', on ? 'bg-accent' : 'hover:bg-muted')}
+                        >
+                          <span className="line-clamp-2 text-sm font-medium text-ink">{a.title}</span>
+                          <span className="mt-1.5 flex flex-wrap items-center gap-2">
+                            <DecisionBadge decision={r.decision} confidence={r.decision === 'error' ? undefined : r.confidence} human_override={r.human_override} size="sm" />
+                            <span className="text-xs text-text-2">{criteriaSummary(a)}</span>
+                          </span>
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
               )}
-            </>
-          )}
-          {/* Full-text retrieval moved to the Full text step (Session 17.2) */}
-          {activeTab === 'uncertain' && (uncertainData?.total ?? 0) > 0 && (
-            <div className="mb-4">
-              <Banner
-                tone="warning"
-                title={`${(uncertainData?.total ?? 0).toLocaleString()} articles need full-text review`}
-                action={
-                  <Button asChild>
-                    <Link to={`/projects/${projectId}/fulltext`}>Go to Full text →</Link>
-                  </Button>
-                }
-              >
-                They are kept, not excluded. Retrieve their full texts and screen them in the Full
-                text step.
-              </Banner>
-            </div>
-          )}
-          {/* Failed screening banner — shown when error tab is active */}
-          {activeTab === 'error' && (errorData?.total ?? 0) > 0 && (
-            <div
-              style={{
-                background: '#FDECEA',
-                border: '0.5px solid #791F1F',
-                borderRadius: 'var(--border-radius-md)',
-                padding: '12px 16px',
-                marginBottom: 16,
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-              }}
-            >
-              <div>
-                <p style={{ fontSize: 13, fontWeight: 500, color: '#791F1F', margin: 0 }}>
-                  {errorData!.total} article{errorData!.total !== 1 ? 's' : ''} failed screening
-                </p>
-                <p style={{ fontSize: 12, color: '#791F1F', marginTop: 2, marginBottom: 0 }}>
-                  Likely caused by rate limits. Retry to re-screen these articles.
-                </p>
+            </section>
+            {!isMobile && (
+              <div className="min-w-0">
+                {selected ? (
+                  <ResultDetail key={selected.id} article={selected} pending={override.isPending} onDecide={decide} />
+                ) : (
+                  <p className="rounded-xl border border-dashed border-line-strong p-6 text-center text-text-2">Pick an article to see the evidence.</p>
+                )}
               </div>
-              <button
-                onClick={() => retryMutation.mutate()}
-                disabled={retryMutation.isPending}
-                style={{
-                  fontSize: 13,
-                  background: '#791F1F',
-                  color: '#fff',
-                  border: 'none',
-                  padding: '7px 16px',
-                  borderRadius: 'var(--border-radius-md)',
-                  cursor: retryMutation.isPending ? 'default' : 'pointer',
-                  flexShrink: 0,
-                  marginLeft: 16,
-                  opacity: retryMutation.isPending ? 0.6 : 1,
-                }}
-              >
-                {retryMutation.isPending ? 'Retrying…' : 'Retry failed →'}
-              </button>
-            </div>
-          )}
-          <ResultsTable
-            projectId={projectId}
-            runId={targetRun?.id}
-            activeTab={activeTab}
-            onTabChange={setActiveTab}
-          />
-        </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   )
