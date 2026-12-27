@@ -61,7 +61,7 @@ The canonical product spec is `docs/litprism-spec-v7.md` (local only).
 | 18.2 — Full-text reasons | — | Required exclusion reason, not-retrievable, PRISMA reasons | ✅ Built (PR #100) |
 | 18.3 — Upload source details | — | Database, platform, date searched, string for PRISMA-S | ✅ Built (PR #101) |
 | 18.4 — Calibrate | — | Saved pilot sample, user's call first, kappa | ✅ Built (PR #102) |
-| 18.5 — Spot-check | — | Random sample of model excludes, verdicts, miss-rate estimate | ⏳ |
+| 18.5 — Spot-check | — | Random sample of model excludes, verdicts, miss-rate estimate | 🚧 Building (started 2026-12-27 10:33Z) |
 | 18.6 — Reporting AI use | — | PRISMA automation/human split, methods text, readiness checklist | ⏳ |
 ---
 
