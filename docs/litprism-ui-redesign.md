@@ -139,9 +139,55 @@ kept. Resumes on 1 January."). Uncertain is never "rejected". Numbers use `toLoc
 ## Definition of done for every 17.x / 18.x session
 
 - `npm run build` and `npm run lint` pass in `apps/litprism-app/frontend`.
-- Backend (if touched): `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest tests/ -q`.
+- Backend (if touched): `ruff check` and `ruff format --check` on the Python files you changed
+  (see the `cloud-session` skill §5), and `uv run pytest tests/ -q`.
 - No new inline style objects for static styling; no raw `fetch` outside `src/lib/api.ts`.
 - Every screen touched has its empty, loading and error state (see the States boards).
-- Keyboard: every control reachable with Tab, visible focus ring (`--ring`), Escape closes dialogs.
-- Works at 390 px wide.
+- Passes the **accessibility checklist** and the **first-time-user walkthrough** below.
 - The PR body lists **"How to test on the preview"**: the clicks an end user makes to see each change.
+
+### Accessibility checklist (WCAG 2.2 AA, for every screen touched)
+
+Check in the code and, where you can run a browser, by hand. Fix what fails; list what you
+could not check in the PR under "Checks".
+
+1. **Keyboard only.** Every control works with Tab / Shift-Tab, Enter and Space; arrow keys inside
+   radio groups, menus and tabs. Tab order follows the visual order. No keyboard traps.
+2. **Focus.** Visible focus ring (`ring-ring`) on everything focusable. A dialog moves focus
+   inside on open, traps it, closes on Escape and returns focus to its opener. After a route
+   change or a deleted row, focus lands somewhere sensible, not on `<body>`.
+3. **Semantics first.** `<button>` for actions, `<a>`/`<Link>` for navigation, never a clickable
+   `<div>`. One `<h1>` per page, headings in order. Use ARIA only where HTML has no element for it.
+4. **Names.** Every input has a visible `<label>`; icon-only buttons have an `aria-label` that says
+   what they act on ("Remove screening run 3", not "×"). Decorative icons are `aria-hidden`.
+5. **Not colour alone.** Include / exclude / uncertain / error always carry a text label or
+   icon. Text contrast at least 4.5:1 (use the tokens; `text-3` is the lightest allowed for text).
+6. **Announcements.** Form errors sit next to their field and are linked with `aria-describedby`.
+   Toasts, progress and "saved" messages use a live region (`role="status"`; `role="alert"` for
+   errors only).
+7. **Size and zoom.** Touch targets at least 44 px on phone layouts (24 px minimum elsewhere).
+   Usable at 390 px wide and at 200 % zoom without sideways scrolling, except data tables,
+   which scroll inside their own container.
+8. **Motion.** Animations respect `prefers-reduced-motion` (`motion-reduce:`).
+
+### First-time-user walkthrough (before opening the PR)
+
+Walk each step of your PR's **"How to test on the preview"** as each of these people. They don't
+know the code or the jargon. Fix anything that makes them stall, then note what you changed.
+
+- **Ana**: PhD student, first systematic review, on a laptop. Knows PICO from a course, has never
+  used a screening tool, worries about doing it "wrong" for her supervisor.
+- **Ravi**: medical librarian, has run dozens of reviews in other tools. Wants speed, exact
+  counts and an audit trail, and distrusts AI decisions he can't check.
+- **Guest on a phone**: arrived from a link, not signed in, on a 390 px screen.
+
+On every screen ask, as them:
+1. **Five seconds:** what is this page, where am I in the review, and what should I do next? The
+   page title, the step in the sidebar and one primary action must answer this.
+2. **Words:** is any label, button or message jargon, internal (`run_id`, "stale", HTTP codes) or
+   vague ("Error", "Submit")? Rewrite it using the Copy rules above.
+3. **Dead ends:** in empty, loading, error and "not allowed" states, is there a clear way forward?
+4. **Trust:** before anything costly or irreversible (run screening, delete, exclude), do they see
+   what will happen and how many articles it affects, and can they cancel?
+5. **AI decisions:** can Ravi see why the model decided, with the quote from the text, and
+   change it?
