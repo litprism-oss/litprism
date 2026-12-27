@@ -60,7 +60,7 @@ The canonical product spec is `docs/litprism-spec-v7.md` (local only).
 | 18.1 — Audit trail | — | activity_events, prompt version, overridden_by, Activity page, audit CSV | ✅ Built (PR #99) |
 | 18.2 — Full-text reasons | — | Required exclusion reason, not-retrievable, PRISMA reasons | ✅ Built (PR #100) |
 | 18.3 — Upload source details | — | Database, platform, date searched, string for PRISMA-S | ✅ Built (PR #101) |
-| 18.4 — Calibrate | — | Saved pilot sample, user's call first, kappa | 🔍 PR open |
+| 18.4 — Calibrate | — | Saved pilot sample, user's call first, kappa | ✅ Built (PR #102) |
 | 18.5 — Spot-check | — | Random sample of model excludes, verdicts, miss-rate estimate | ⏳ |
 | 18.6 — Reporting AI use | — | PRISMA automation/human split, methods text, readiness checklist | ⏳ |
 ---
