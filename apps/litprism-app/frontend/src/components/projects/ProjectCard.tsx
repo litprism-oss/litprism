@@ -134,7 +134,7 @@ export function ProjectCard(props: ProjectCardProps) {
       </p>
 
       {(() => {
-        const action = nextAction(project, latestRun?.status === 'locked')
+        const action = nextAction({ project, searching: latestRun?.status === 'locked' })
         return (
           <button
             onClick={(e) => {

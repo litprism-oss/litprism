@@ -1,9 +1,8 @@
 import { useNavigate, useParams } from 'react-router-dom'
 import { useProject } from '@/hooks/useProjects'
-import { useSearchRuns } from '@/hooks/useSearchRuns'
+import { useWorkflow } from '@/hooks/useWorkflow'
 import { useScreeningResults } from '@/hooks/useScreeningResults'
-import { nextAction } from '@/lib/nextAction'
-import { StepIndicator } from '@/components/common/StepIndicator'
+import { nextAction, type NextActionKey } from '@/lib/nextAction'
 import { StatCard } from '@/components/common/StatCard'
 import type { ReviewType } from '@/lib/types'
 
@@ -28,18 +27,12 @@ export function ProjectOverviewPage() {
   const navigate = useNavigate()
 
   const { data: project, isLoading: projectLoading } = useProject(projectId ?? '')
-  const { data: searchRuns } = useSearchRuns(projectId ?? '')
-
-  const lockedRun = searchRuns?.find((r) => r.status === 'locked')
+  const { input } = useWorkflow(projectId ?? '')
 
   const articleCount = project?.article_count ?? 0
   const screenedCount = project?.screened_count ?? 0
   const includedCount = project?.included_count ?? 0
 
-  // Step is derived from real data, so uploads count the same as API searches.
-  const currentStep: 1 | 2 | 3 = screenedCount > 0 ? 3 : articleCount > 0 ? 2 : 1
-
-  const cta = project ? nextAction(project, !!lockedRun) : { label: 'Start searching', path: '' }
   const { data: uncertainData } = useScreeningResults(projectId ?? '', {
     decision: 'uncertain',
     page: 1,
@@ -47,26 +40,43 @@ export function ProjectOverviewPage() {
   })
   const uncertain = screenedCount > 0 ? (uncertainData?.total ?? 0) : 0
 
-  const nextTitle =
-    uncertain > 0
-      ? `${uncertain.toLocaleString()} ${uncertain === 1 ? 'article is' : 'articles are'} uncertain`
-      : screenedCount > 0
-        ? 'Screening is complete'
-        : articleCount > 0
-          ? project?.has_criteria
-            ? 'Ready to screen'
-            : 'Add your eligibility criteria'
-          : 'Find your articles'
-  const nextBody =
-    uncertain > 0
-      ? 'The model could not decide from the abstract. They are not excluded. Review them yourself or run full-text screening.'
-      : screenedCount > 0
-        ? 'Check the results, then export your references and the PRISMA search record.'
-        : articleCount > 0
-          ? project?.has_criteria
-            ? 'Each abstract is checked against every criterion, with a quote as evidence.'
-            : 'Screening checks every abstract against inclusion and exclusion criteria you write.'
-          : 'Search PubMed, Europe PMC and Semantic Scholar, or upload a reference file.'
+  // Same order as the sidebar: criteria → find → screen → full text → report.
+  const cta = input ? nextAction({ ...input, uncertain }) : { key: 'criteria' as const, label: 'Write your criteria', path: '' }
+  const NEXT_COPY: Record<NextActionKey, { title: string; body: string }> = {
+    criteria: {
+      title: 'Write your eligibility criteria',
+      body: 'Fix who and what counts before you search, as the Cochrane Handbook and PRISMA recommend. Screening checks every abstract against these criteria.',
+    },
+    searching: {
+      title: 'Your search is running',
+      body: 'Results from each database are added as they arrive.',
+    },
+    screening: {
+      title: 'Screening is running',
+      body: 'Decisions appear as each abstract is checked. You can leave this page; it keeps going.',
+    },
+    find: {
+      title: 'Find your articles',
+      body: 'Search PubMed, Europe PMC and Semantic Scholar, or upload a reference file.',
+    },
+    screen: {
+      title: 'Ready to screen',
+      body: 'Each abstract is checked against every criterion, with a quote as evidence.',
+    },
+    uncertain: {
+      title: `${uncertain.toLocaleString()} ${uncertain === 1 ? 'article is' : 'articles are'} uncertain`,
+      body: 'The model could not decide from the abstract. They are not excluded. Review them yourself or run full-text screening.',
+    },
+    fulltext: {
+      title: 'Get the full texts',
+      body: 'Retrieve the full text of the articles kept at abstract screening, then screen them.',
+    },
+    report: {
+      title: 'Screening is complete',
+      body: 'Check the PRISMA flow, then export your references and the PRISMA-S search record.',
+    },
+  }
+  const { title: nextTitle, body: nextBody } = NEXT_COPY[cta.key]
 
   if (projectLoading) {
     return (
@@ -101,9 +111,6 @@ export function ProjectOverviewPage() {
           {REVIEW_TYPE_LABELS[project.review_type]}
         </span>
       </div>
-
-      {/* Step indicator */}
-      <StepIndicator currentStep={currentStep} />
 
       {/* Stat cards */}
       <div style={{
@@ -157,7 +164,7 @@ export function ProjectOverviewPage() {
             cursor: 'pointer',
           }}
         >
-          <span>{uncertain > 0 ? 'Review uncertain' : cta.label}</span>
+          <span>{cta.label}</span>
           <span aria-hidden="true">→</span>
         </button>
       </div>
