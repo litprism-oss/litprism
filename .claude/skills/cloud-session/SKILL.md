@@ -76,12 +76,17 @@ and the developer tests the result there as an end user, at
 `https://litprism-git-feat-ui-redesign-suttipongmungkala-2207.vercel.app`. `dev` (= the live
 site) is untouched until the developer merges the final PR. This section overrides §3, §6 and
 §7's "Merge a PR" for PRs into `feat/ui-redesign` only. **One session per run**; each run starts
-with a fresh context.
+with a fresh context. A merge into `feat/ui-redesign` starts the next run at once (GitHub
+trigger); a schedule every 3 h is the fallback.
 
 **1. Sync.** `git fetch origin && git checkout feat/ui-redesign && git pull`, then read
 `docs/STATUS.md`. Only rows 17.2–18.6 are in scope (17.5 may become 17.5a/17.5b).
 
 **2. Pick the work** (first rule that matches):
+- A row is `🚧` but its PR into `feat/ui-redesign` is already merged
+  (`gh pr list --base feat/ui-redesign --head <branch> --state merged`) → the previous run just
+  finished and hasn't updated the row yet. Set it to `✅ Built (PR #<n>)` (§3's push rules) and
+  apply these rules again.
 - A row is `🚧 Building (started <UTC time>)`, started **less than 5 h ago** → another run owns
   it. Stop, change nothing.
 - A row is `🚧` and older than 5 h → that run died; take it over and continue its branch from
@@ -92,7 +97,9 @@ with a fresh context.
 
 **3. Claim it.** Set the row to `🚧 Building (started <UTC now, e.g. 2026-12-28 14:05Z>)`,
 commit only `docs/STATUS.md` (`docs: start Session X`) and push it **straight to
-`feat/ui-redesign`** (status edits are the only direct pushes allowed there).
+`feat/ui-redesign`** (status edits are the only direct pushes allowed there). If the push is
+rejected because the branch moved, `git pull --rebase` and push again; if the row is then no
+longer `⏳`, another run claimed it: stop.
 
 **4. Build.** Branch `<branch from STATUS.md>` from `origin/feat/ui-redesign` and work the whole
 spec (§1, §2, §4, §5; `<base>` = `feat/ui-redesign`). Read the merged PRs of earlier sessions
