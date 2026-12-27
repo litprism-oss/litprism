@@ -1,18 +1,16 @@
-const SOURCES = ['pubmed', 'europepmc', 'semanticscholar'] as const
-type Source = (typeof SOURCES)[number]
-
-const SOURCE_LABELS: Record<Source, string> = {
-  pubmed: 'PubMed',
-  europepmc: 'Europe PMC',
-  semanticscholar: 'Semantic Scholar',
-}
+import { Checkbox } from '@/components/ui/checkbox'
+import { Skeleton } from '@/components/common/Skeleton'
+import { SOURCES, SOURCE_LABELS, type Source } from '@/lib/search'
+import type { SearchPreviewResponse } from '@/lib/types'
 
 interface SourceSelectorProps {
   selected: Source[]
   onChange: (selected: Source[]) => void
+  estimate?: SearchPreviewResponse
+  estimating: boolean
 }
 
-export function SourceSelector({ selected, onChange }: SourceSelectorProps) {
+export function SourceSelector({ selected, onChange, estimate, estimating }: SourceSelectorProps) {
   const toggle = (source: Source) => {
     if (selected.includes(source)) {
       if (selected.length === 1) return // keep at least one
@@ -23,30 +21,45 @@ export function SourceSelector({ selected, onChange }: SourceSelectorProps) {
   }
 
   return (
-    <div style={{ display: 'flex', gap: '8px', marginBottom: '16px', flexWrap: 'wrap' }}>
-      {SOURCES.map((source) => {
-        const active = selected.includes(source)
-        return (
-          <button
-            key={source}
-            onClick={() => toggle(source)}
-            style={{
-              fontSize: '12px',
-              padding: '5px 12px',
-              borderRadius: 'var(--border-radius-md)',
-              border: active
-                ? '0.5px solid var(--color-text-primary)'
-                : '0.5px solid var(--color-border-secondary)',
-              background: active ? 'var(--color-text-primary)' : 'transparent',
-              color: active ? 'var(--color-background-primary)' : 'var(--color-text-secondary)',
-              cursor: selected.length === 1 && active ? 'not-allowed' : 'pointer',
-              opacity: selected.length === 1 && active ? 0.6 : 1,
-            }}
-          >
-            {active ? '✓ ' : ''}{SOURCE_LABELS[source]}
-          </button>
-        )
-      })}
-    </div>
+    <section aria-labelledby="sources-heading" className="rounded-xl border border-line bg-surface p-4">
+      <h2 id="sources-heading" className="mb-2 text-base font-semibold text-ink">
+        Sources
+      </h2>
+      <ul className="divide-y divide-line">
+        {SOURCES.map((source) => {
+          const active = selected.includes(source)
+          const row = estimate?.sources.find((s) => s.source === source)
+          const id = `source-${source}`
+          return (
+            <li key={source} className="flex min-h-11 items-center gap-3 py-2">
+              <Checkbox
+                id={id}
+                checked={active}
+                disabled={active && selected.length === 1}
+                onCheckedChange={() => toggle(source)}
+              />
+              <label htmlFor={id} className="flex-1 text-sm text-ink">
+                {SOURCE_LABELS[source]}
+              </label>
+              {active &&
+                (estimating && !row ? (
+                  <Skeleton className="h-4 w-14" />
+                ) : row?.error ? (
+                  <span className="text-xs text-uncertain-fg" title={row.error}>
+                    No estimate
+                  </span>
+                ) : row ? (
+                  <span className="text-sm tabular-nums text-text-2">
+                    ≈ {row.estimated_count.toLocaleString()}
+                  </span>
+                ) : null)}
+            </li>
+          )
+        })}
+      </ul>
+      {selected.length === 1 && (
+        <p className="mt-1 text-xs text-text-2">Keep at least one source selected.</p>
+      )}
+    </section>
   )
 }

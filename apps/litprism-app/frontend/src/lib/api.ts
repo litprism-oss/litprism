@@ -12,6 +12,9 @@ import type {
   ArticleWithResultListOut,
   UploadRecordOut,
   UploadResponseOut,
+  UploadDryRunOut,
+  ArticleCountsOut,
+  DuplicateListOut,
   PRISMAFlowCounts,
   CriteriaOut,
   ScreeningRunOut,
@@ -43,6 +46,14 @@ export async function authFetch(path: string, options?: RequestInit): Promise<Re
   })
 }
 
+/** The backend's `detail` is a string, or `{ error, message }` for upload problems. */
+export function errorMessage(body: unknown, fallback = 'Request failed'): string {
+  const detail = (body as { detail?: unknown } | null)?.detail
+  if (typeof detail === 'string') return detail
+  const message = (detail as { message?: unknown } | undefined)?.message
+  return typeof message === 'string' ? message : fallback
+}
+
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await authFetch(path, {
     ...options,
@@ -50,7 +61,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   })
   if (!res.ok) {
     const error = await res.json().catch(() => ({ detail: res.statusText }))
-    throw new Error((error as { detail?: string }).detail ?? 'Request failed')
+    throw new Error(errorMessage(error))
   }
   // 204 No Content (the delete routes) has no body to parse
   if (res.status === 204) return undefined as T
@@ -114,6 +125,20 @@ export const api = {
       }),
     list: (projectId: string) =>
       request<UploadRecordOut[]>(`/projects/${projectId}/uploads`),
+    /** Parse the file without saving anything, so the user can check it first. */
+    dryRun: async (projectId: string, file: File): Promise<UploadDryRunOut> => {
+      const form = new FormData()
+      form.append('file', file)
+      const res = await authFetch(`/projects/${projectId}/upload?dry_run=true`, {
+        method: 'POST',
+        body: form,
+      })
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({ detail: res.statusText }))
+        throw new Error(errorMessage(error))
+      }
+      return res.json() as Promise<UploadDryRunOut>
+    },
   },
   enrichment: {
     status: (projectId: string, uploadRecordId?: string) => {
@@ -131,6 +156,10 @@ export const api = {
         upload_record_id?: string
         enrichment_status?: string
         missing?: string
+        view?: string
+        q?: string
+        source?: string
+        year?: number
         page?: number
         page_size?: number
       },
@@ -140,12 +169,22 @@ export const api = {
       if (params?.upload_record_id) qs.set('upload_record_id', params.upload_record_id)
       if (params?.enrichment_status) qs.set('enrichment_status', params.enrichment_status)
       if (params?.missing) qs.set('missing', params.missing)
+      if (params?.view) qs.set('view', params.view)
+      if (params?.q) qs.set('q', params.q)
+      if (params?.source) qs.set('source', params.source)
+      if (params?.year) qs.set('year', String(params.year))
       if (params?.page) qs.set('page', String(params.page))
       if (params?.page_size) qs.set('page_size', String(params.page_size))
       return request<ArticleListOut>(
         `/projects/${projectId}/articles${qs.toString() ? '?' + qs : ''}`,
       )
     },
+    counts: (projectId: string) =>
+      request<ArticleCountsOut>(`/projects/${projectId}/articles/counts`),
+    duplicates: (projectId: string, page = 1, pageSize = 50) =>
+      request<DuplicateListOut>(
+        `/projects/${projectId}/duplicates?page=${page}&page_size=${pageSize}`,
+      ),
   },
   prisma: {
     counts: (projectId: string) =>

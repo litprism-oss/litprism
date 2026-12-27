@@ -1,18 +1,15 @@
 import { useRef, useState } from 'react'
-
-const ACCEPTED_EXTENSIONS = ['.nbib', '.ris', '.bib', '.csv', '.xlsx', '.pdf', '.txt']
-
-function getExtension(filename: string): string {
-  return '.' + filename.split('.').pop()!.toLowerCase()
-}
+import { FileUp } from 'lucide-react'
+import { ACCEPTED_EXTENSIONS, getExtension } from '@/lib/upload'
+import { cn } from '@/lib/utils'
 
 interface UploadDropzoneProps {
   onFile: (file: File) => void
+  disabled?: boolean
 }
 
-export function UploadDropzone({ onFile }: UploadDropzoneProps) {
+export function UploadDropzone({ onFile, disabled }: UploadDropzoneProps) {
   const [dragging, setDragging] = useState(false)
-  const [selected, setSelected] = useState<File | null>(null)
   const [error, setError] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -20,72 +17,58 @@ export function UploadDropzone({ onFile }: UploadDropzoneProps) {
     if (!file) return
     const ext = getExtension(file.name)
     if (!ACCEPTED_EXTENSIONS.includes(ext)) {
-      setError(`Unsupported file type "${ext}". Accepted: ${ACCEPTED_EXTENSIONS.join(', ')}`)
-      setSelected(null)
+      setError(`We can't read "${ext}" files. Use one of: ${ACCEPTED_EXTENSIONS.join(', ')}.`)
       return
     }
     setError(null)
-    setSelected(file)
     onFile(file)
   }
 
-  const formatSize = (bytes: number) => {
-    if (bytes < 1024) return `${bytes} B`
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-  }
-
   return (
-    <div style={{ marginBottom: '18px' }}>
-      <div
+    <div>
+      <button
+        type="button"
+        disabled={disabled}
         onClick={() => inputRef.current?.click()}
-        onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
+        onDragOver={(e) => {
+          e.preventDefault()
+          setDragging(true)
+        }}
         onDragLeave={() => setDragging(false)}
         onDrop={(e) => {
           e.preventDefault()
           setDragging(false)
           handleFile(e.dataTransfer.files[0])
         }}
-        style={{
-          border: `1.5px dashed ${dragging ? 'var(--color-text-primary)' : 'var(--color-border-secondary)'}`,
-          borderRadius: 'var(--border-radius-lg)',
-          padding: '28px 20px',
-          textAlign: 'center',
-          background: 'var(--color-background-secondary)',
-          cursor: 'pointer',
-        }}
-      >
-        {selected ? (
-          <>
-            <p style={{ fontSize: '13px', color: 'var(--color-text-primary)', marginBottom: '4px' }}>
-              {selected.name}
-            </p>
-            <p style={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}>
-              {formatSize(selected.size)} · Click to change
-            </p>
-          </>
-        ) : (
-          <>
-            <p style={{ fontSize: '13px', color: 'var(--color-text-primary)', marginBottom: '4px' }}>
-              Drop file here or click to browse
-            </p>
-            <p style={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}>
-              {ACCEPTED_EXTENSIONS.join(' · ')}
-            </p>
-          </>
+        className={cn(
+          'flex min-h-40 w-full flex-col items-center justify-center rounded-xl border-2 border-dashed bg-surface px-5 py-8 text-center transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50',
+          dragging ? 'border-primary bg-accent' : 'border-line-strong hover:bg-accent/50',
         )}
-      </div>
+      >
+        <FileUp className="mb-2 size-6 text-text-2" aria-hidden="true" />
+        <span className="font-semibold text-ink">Drop a file here, or choose one</span>
+        <span className="mt-1 text-[13px] text-text-2">
+          RIS, NBIB / MEDLINE (.txt), BibTeX, CSV or Excel. Exported from PubMed, Scopus, Web of
+          Science, Embase and similar.
+        </span>
+      </button>
 
       <input
         ref={inputRef}
         type="file"
         accept={ACCEPTED_EXTENSIONS.join(',')}
-        style={{ display: 'none' }}
-        onChange={(e) => handleFile(e.target.files?.[0])}
+        className="hidden"
+        aria-label="Choose a file of references"
+        onChange={(e) => {
+          handleFile(e.target.files?.[0])
+          e.target.value = ''
+        }}
       />
 
       {error && (
-        <p style={{ fontSize: '12px', color: '#8B5E00', marginTop: '6px' }}>{error}</p>
+        <p role="alert" className="mt-2 text-[13px] text-error-fg">
+          {error}
+        </p>
       )}
     </div>
   )

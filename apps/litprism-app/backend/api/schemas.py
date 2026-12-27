@@ -125,6 +125,8 @@ class ArticleOut(BaseModel):
     fulltext_status: str | None
     fulltext_source: str | None
     created_at: datetime
+    # Latest screening decision (human call wins); filled only by the article list route.
+    decision: str | None = None
 
     @computed_field
     @property
@@ -272,6 +274,29 @@ class UploadResponseOut(BaseModel):
     duplicates_found: int
     project_id: str
     enrichment_queued: int = 0
+
+
+class ArticleCountsOut(BaseModel):
+    kept: int
+    duplicates: int
+    no_abstract: int
+    not_screened: int
+
+
+class DuplicateOut(BaseModel):
+    id: str
+    duplicate_title: str | None
+    kept_article_id: str
+    kept_title: str | None
+    match_type: str
+    similarity_score: float | None
+
+
+class DuplicateListOut(BaseModel):
+    items: list[DuplicateOut]
+    total: int
+    page: int
+    page_size: int
 
 
 class EnrichmentStatusOut(BaseModel):
