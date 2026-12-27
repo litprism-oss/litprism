@@ -1,11 +1,13 @@
 import { useState } from 'react'
-import { useParams, useSearchParams, useNavigate } from 'react-router-dom'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, useParams, useSearchParams, useNavigate } from 'react-router-dom'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useScreeningRuns } from '@/hooks/useScreening'
 import { useScreeningResults } from '@/hooks/useScreeningResults'
 import { useCriteriaHistory } from '@/hooks/useCriteria'
 import { ResultsTable } from '@/components/screening/ResultsTable'
 import { ExportPanel } from '@/components/export/ExportPanel'
+import { Banner } from '@/components/common/Banner'
+import { Button } from '@/components/ui/button'
 import { useProjects } from '@/hooks/useProjects'
 import { api } from '@/lib/api'
 import { useIsMobile } from '@/hooks/useIsMobile'
@@ -58,36 +60,6 @@ export function ScreeningResultsPage() {
       navigate(`/projects/${projectId}/screening`)
       qc.invalidateQueries({ queryKey: ['screeningRuns', projectId] })
     },
-  })
-
-  const fulltextMutation = useMutation({
-    mutationFn: () => api.fulltext.trigger(projectId),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['fulltextStatus', projectId] }),
-  })
-
-  const fulltextScreeningMutation = useMutation({
-    mutationFn: () => api.screening.startFulltext(projectId, { stage: 'fulltext', chunk_size: 50 }),
-    onSuccess: (data) => {
-      qc.invalidateQueries({ queryKey: ['screeningRuns', projectId] })
-      navigate(`/projects/${projectId}/screening?run_id=${data.id}`)
-    },
-  })
-
-  const { data: fulltextStatus } = useQuery({
-    queryKey: ['fulltextStatus', projectId],
-    queryFn: () => api.fulltext.status(projectId),
-    enabled: activeTab === 'uncertain',
-    refetchInterval: (query) =>
-      (query.state.data?.pending ?? 0) > 0 ? 5000 : false,
-  })
-
-  const retrievalComplete =
-    fulltextStatus !== undefined && fulltextStatus.pending === 0 && fulltextStatus.total > 0
-
-  const { data: eligibility } = useQuery({
-    queryKey: ['fulltextEligibility', projectId],
-    queryFn: () => api.screening.fulltextEligibility(projectId),
-    enabled: activeTab === 'uncertain' && retrievalComplete,
   })
 
   // Per-decision counts scoped to the target run
@@ -335,108 +307,21 @@ export function ScreeningResultsPage() {
               )}
             </>
           )}
-          {/* Full-text retrieval banner — shown when uncertain tab is active */}
-          {activeTab === 'uncertain' && (
-            <div
-              style={{
-                background: '#FAEEDA',
-                border: '0.5px solid #633806',
-                borderRadius: 'var(--border-radius-md)',
-                padding: '12px 16px',
-                marginBottom: 16,
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-              }}
-            >
-              <div>
-                {fulltextStatus && fulltextStatus.pending > 0 ? (
-                  <>
-                    <p style={{ fontSize: 13, fontWeight: 500, color: '#633806', margin: 0 }}>
-                      Retrieving full text… ({fulltextStatus.pending} remaining)
-                    </p>
-                    <p style={{ fontSize: 12, color: '#633806', marginTop: 2, marginBottom: 0 }}>
-                      {fulltextStatus.retrieved} retrieved · {fulltextStatus.unavailable} unavailable · {fulltextStatus.error} errors
-                      {' '}out of {fulltextStatus.total} total
-                    </p>
-                    <p style={{ fontSize: 12, color: '#633806', marginTop: 4, marginBottom: 0 }}>
-                      Articles without full text will remain uncertain and need manual review.
-                    </p>
-                  </>
-                ) : retrievalComplete && (eligibility?.eligible ?? 0) > 0 ? (
-                  <>
-                    <p style={{ fontSize: 13, fontWeight: 500, color: '#633806', margin: 0 }}>
-                      {eligibility!.eligible} article{eligibility!.eligible !== 1 ? 's' : ''} ready
-                      for full-text screening
-                    </p>
-                    <p style={{ fontSize: 12, color: '#633806', marginTop: 2, marginBottom: 0 }}>
-                      {eligibility!.unavailable > 0 &&
-                        `${eligibility!.unavailable} articles unavailable — manual review needed. `}
-                      Full text retrieved for {eligibility!.retrieved} articles.
-                    </p>
-                  </>
-                ) : retrievalComplete ? (
-                  <>
-                    <p style={{ fontSize: 13, fontWeight: 500, color: '#633806', margin: 0 }}>
-                      Full text retrieval complete
-                    </p>
-                    <p style={{ fontSize: 12, color: '#633806', marginTop: 2, marginBottom: 0 }}>
-                      {fulltextStatus!.retrieved} retrieved · {fulltextStatus!.unavailable}{' '}
-                      unavailable
-                      {fulltextStatus!.error > 0 ? ` · ${fulltextStatus!.error} errors` : ''}
-                    </p>
-                  </>
-                ) : (
-                  <>
-                    <p style={{ fontSize: 13, fontWeight: 500, color: '#633806', margin: 0 }}>
-                      {uncertainData?.total ?? 0} articles need full-text review
-                    </p>
-                    <p style={{ fontSize: 12, color: '#633806', marginTop: 2, marginBottom: 0 }}>
-                      Retrieve full text automatically where available (PMC, Unpaywall)
-                    </p>
-                  </>
-                )}
-              </div>
-              {retrievalComplete && (eligibility?.eligible ?? 0) > 0 ? (
-                <button
-                  onClick={() => fulltextScreeningMutation.mutate()}
-                  disabled={fulltextScreeningMutation.isPending}
-                  style={{
-                    fontSize: 13,
-                    background: 'var(--color-text-primary)',
-                    color: 'var(--color-background-primary)',
-                    border: 'none',
-                    padding: '7px 16px',
-                    borderRadius: 'var(--border-radius-md)',
-                    cursor: fulltextScreeningMutation.isPending ? 'default' : 'pointer',
-                    flexShrink: 0,
-                    marginLeft: 16,
-                    opacity: fulltextScreeningMutation.isPending ? 0.6 : 1,
-                  }}
-                >
-                  {fulltextScreeningMutation.isPending ? 'Starting…' : 'Run full-text screening →'}
-                </button>
-              ) : (!fulltextStatus || fulltextStatus.not_attempted > 0) &&
-                fulltextStatus?.pending === 0 ? (
-                <button
-                  onClick={() => fulltextMutation.mutate()}
-                  disabled={fulltextMutation.isPending}
-                  style={{
-                    fontSize: 13,
-                    background: 'var(--color-text-primary)',
-                    color: 'var(--color-background-primary)',
-                    border: 'none',
-                    padding: '7px 16px',
-                    borderRadius: 'var(--border-radius-md)',
-                    cursor: fulltextMutation.isPending ? 'default' : 'pointer',
-                    flexShrink: 0,
-                    marginLeft: 16,
-                    opacity: fulltextMutation.isPending ? 0.6 : 1,
-                  }}
-                >
-                  Retrieve full text →
-                </button>
-              ) : null}
+          {/* Full-text retrieval moved to the Full text step (Session 17.2) */}
+          {activeTab === 'uncertain' && (uncertainData?.total ?? 0) > 0 && (
+            <div className="mb-4">
+              <Banner
+                tone="warning"
+                title={`${(uncertainData?.total ?? 0).toLocaleString()} articles need full-text review`}
+                action={
+                  <Button asChild>
+                    <Link to={`/projects/${projectId}/fulltext`}>Go to Full text →</Link>
+                  </Button>
+                }
+              >
+                They are kept, not excluded. Retrieve their full texts and screen them in the Full
+                text step.
+              </Banner>
             </div>
           )}
           {/* Failed screening banner — shown when error tab is active */}
