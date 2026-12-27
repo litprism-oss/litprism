@@ -1,16 +1,17 @@
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from db.engine import get_db
 from db.models import Article, Project, ScreeningResult, ScreeningRun
 from db.models import Criteria as DBCriteria
 from dependencies import CurrentUser, get_owned_project, require_member
+from enums import ExclusionReason
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from litprism.screen.criteria import Criteria
 from litprism.screen.models import ReviewType as ScreenReviewType
 from litprism.screen.screener import Screener
-from services import activity
+from services import activity, spotcheck
 from services.exclusion import suggest_reason
 from services.label_check import compare, parse_labels
 from services.screening import get_fulltext_eligible_articles
@@ -33,6 +34,8 @@ from api.schemas import (
     ScreeningRunCreate,
     ScreeningRunOut,
     ScreeningRunUpdate,
+    SpotcheckSummaryOut,
+    SpotcheckVerdictRequest,
 )
 
 router = APIRouter(
@@ -110,6 +113,14 @@ async def screening_preview(
 # ---------------------------------------------------------------------------
 # Screening run routes
 # ---------------------------------------------------------------------------
+
+
+def _spotcheck_settings(review_type: str, body: ScreeningRunCreate) -> tuple[float, int]:
+    """The run's spot-check rate and minimum: the request's, else the review type's default.
+    A rate of 0 means off (also the default for rapid, literature and state-of-the-art)."""
+    if body.spotcheck_rate is not None:
+        return body.spotcheck_rate, body.spotcheck_min or 0
+    return spotcheck.default_settings(review_type) or (0.0, 0)
 
 
 def _stage_label(stage: str) -> str:
@@ -191,6 +202,7 @@ async def create_or_resume_screening_run(
         await db.scalar(select(func.count(Article.id)).where(Article.project_id == project_id))
     ) or 0
 
+    rate, minimum = _spotcheck_settings(project.review_type, body)
     new_run = ScreeningRun(
         id=str(uuid.uuid4()),
         project_id=project_id,
@@ -201,6 +213,8 @@ async def create_or_resume_screening_run(
         screened_count=0,
         error_count=0,
         chunk_size=body.chunk_size,
+        spotcheck_rate=rate,
+        spotcheck_min=minimum,
         created_at=datetime.now(UTC),
     )
     db.add(new_run)
@@ -424,6 +438,8 @@ def _result_to_out(
         criteria_version=(criteria_versions or {}).get(sr.criteria_id),
         exclusion_reason=sr.exclusion_reason,
         suggested_reason=suggest_reason(sr.criteria_hits) if sr.stage == "fulltext" else None,
+        spotcheck=sr.spotcheck,
+        spotcheck_verdict=sr.spotcheck_verdict,
     )
 
 
@@ -440,6 +456,7 @@ async def list_screening_results(
     db: DB,
     run_id: str | None = Query(default=None),
     decision: str | None = Query(default=None),
+    spotcheck: Literal["pending", "done"] | None = Query(default=None),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
 ) -> ArticleWithResultListOut:
@@ -500,6 +517,13 @@ async def list_screening_results(
             else_=ScreeningResult.decision,
         )
         base_q = base_q.where(effective == decision)
+
+    if spotcheck == "pending":
+        base_q = base_q.where(
+            ScreeningResult.spotcheck.is_(True), ScreeningResult.spotcheck_verdict.is_(None)
+        )
+    elif spotcheck == "done":
+        base_q = base_q.where(ScreeningResult.spotcheck_verdict.isnot(None))
 
     total = await db.scalar(select(func.count()).select_from(base_q.subquery()))
 
@@ -588,6 +612,51 @@ async def retry_failed_screening(
     )
 
 
+async def _apply_override(
+    db: AsyncSession,
+    project_id: str,
+    sr: ScreeningResult,
+    decision: str,
+    note: str | None,
+    exclusion_reason: ExclusionReason | None,
+    user_id: str,
+    extra_detail: dict | None = None,
+) -> None:
+    """Record a human decision on a result and log it. The caller commits."""
+    article_id = sr.article_id
+    before = _effective_decision(sr)
+    article = await db.get(Article, article_id)
+    title = (article.title if article else None) or "Untitled article"
+    if len(title) > 80:
+        title = title[:77].rstrip() + "..."
+    sr.human_override = True
+    sr.human_decision = decision
+    sr.human_note = note
+    sr.exclusion_reason = (
+        exclusion_reason.value
+        if sr.stage == "fulltext" and decision == "exclude" and exclusion_reason
+        else None
+    )
+    sr.overridden_at = datetime.now(UTC)
+    sr.overridden_by = user_id
+    await activity.record(
+        db,
+        project_id,
+        activity.DECISION_OVERRIDDEN,
+        f"Changed \u201c{title}\u201d from {before.capitalize()} to {decision.capitalize()}.",
+        user_id=user_id,
+        detail={
+            "article_id": article_id,
+            "from": before,
+            "to": decision,
+            "note": note,
+            "stage": sr.stage,
+            "exclusion_reason": sr.exclusion_reason,
+            **(extra_detail or {}),
+        },
+    )
+
+
 @router.post("/{project_id}/screening/{article_id}/override", response_model=ScreeningResultOut)
 async def override_screening_decision(
     project_id: str,
@@ -623,35 +692,8 @@ async def override_screening_decision(
             detail="A reason is required to exclude an article at full-text stage",
         )
 
-    before = _effective_decision(sr)
-    article = await db.get(Article, article_id)
-    title = (article.title if article else None) or "Untitled article"
-    if len(title) > 80:
-        title = title[:77].rstrip() + "..."
-    sr.human_override = True
-    sr.human_decision = body.decision
-    sr.human_note = body.note
-    sr.exclusion_reason = (
-        body.exclusion_reason.value
-        if sr.stage == "fulltext" and body.decision == "exclude" and body.exclusion_reason
-        else None
-    )
-    sr.overridden_at = datetime.now(UTC)
-    sr.overridden_by = user.id
-    await activity.record(
-        db,
-        project_id,
-        activity.DECISION_OVERRIDDEN,
-        f"Changed \u201c{title}\u201d from {before.capitalize()} to {body.decision.capitalize()}.",
-        user_id=user.id,
-        detail={
-            "article_id": article_id,
-            "from": before,
-            "to": body.decision,
-            "note": body.note,
-            "stage": sr.stage,
-            "exclusion_reason": sr.exclusion_reason,
-        },
+    await _apply_override(
+        db, project_id, sr, body.decision, body.note, body.exclusion_reason, user.id
     )
     await db.commit()
     await db.refresh(sr)
@@ -854,3 +896,124 @@ async def label_check(
         missed=result.missed_total,
         missed_titles=result.missed_titles,
     )
+
+
+# ---------------------------------------------------------------------------
+# Human spot-check of model exclusions (Session 18.5)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/{project_id}/screening/spotcheck-summary", response_model=SpotcheckSummaryOut)
+async def spotcheck_summary(project_id: str, db: DB) -> SpotcheckSummaryOut:
+    """Progress and the estimated miss rate for the latest run that has a spot-check."""
+    run = (
+        await db.scalars(
+            select(ScreeningRun)
+            .where(ScreeningRun.project_id == project_id, ScreeningRun.stage == "abstract")
+            .where(ScreeningRun.spotcheck_rate > 0)
+            .order_by(ScreeningRun.created_at.desc())
+            .limit(1)
+        )
+    ).first()
+    if run is None:
+        return SpotcheckSummaryOut(enabled=False)
+
+    rows = (
+        await db.execute(
+            select(ScreeningResult.spotcheck_verdict, func.count())
+            .where(
+                ScreeningResult.screening_run_id == run.id,
+                ScreeningResult.spotcheck.is_(True),
+            )
+            .group_by(ScreeningResult.spotcheck_verdict)
+        )
+    ).all()
+    by_verdict = {v: n for v, n in rows}
+    confirmed = by_verdict.get("confirmed", 0)
+    overturned = by_verdict.get("overturned", 0)
+    checked = confirmed + overturned
+    excluded_total = (
+        await db.scalar(
+            select(func.count()).where(
+                ScreeningResult.screening_run_id == run.id, ScreeningResult.decision == "exclude"
+            )
+        )
+    ) or 0
+    interval = spotcheck.wilson_interval(overturned, checked)
+    return SpotcheckSummaryOut(
+        enabled=True,
+        run_id=run.id,
+        rate=run.spotcheck_rate,
+        minimum=run.spotcheck_min,
+        excluded_total=excluded_total,
+        sample_size=sum(by_verdict.values()),
+        checked=checked,
+        confirmed=confirmed,
+        overturned=overturned,
+        estimated_miss_rate=overturned / checked if checked else None,
+        ci_low=interval[0] if interval else None,
+        ci_high=interval[1] if interval else None,
+        advice=spotcheck.advice(checked, overturned),
+    )
+
+
+@router.post("/{project_id}/screening/{article_id}/spotcheck", response_model=ScreeningResultOut)
+async def spotcheck_verdict(
+    project_id: str,
+    article_id: str,
+    body: SpotcheckVerdictRequest,
+    db: DB,
+    user: CurrentUser,
+) -> ScreeningResultOut:
+    """Confirm a sampled model exclusion, or overturn it (which applies a normal override)."""
+    sr = (
+        await db.scalars(
+            select(ScreeningResult)
+            .where(ScreeningResult.project_id == project_id)
+            .where(ScreeningResult.article_id == article_id)
+            .where(ScreeningResult.spotcheck.is_(True))
+            .order_by(ScreeningResult.screened_at.desc())
+            .limit(1)
+        )
+    ).first()
+    if sr is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="This article is not in the spot-check sample",
+        )
+    if sr.spotcheck_verdict is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="This article was already spot-checked"
+        )
+
+    if body.verdict == "overturned":
+        await _apply_override(
+            db,
+            project_id,
+            sr,
+            body.decision,
+            body.note,
+            None,
+            user.id,
+            extra_detail={"spotcheck": True},
+        )
+        sr.spotcheck_verdict = "overturned"
+    else:
+        article = await db.get(Article, article_id)
+        title = (article.title if article else None) or "Untitled article"
+        if len(title) > 80:
+            title = title[:77].rstrip() + "..."
+        sr.spotcheck_verdict = "confirmed"
+        if body.note:
+            sr.human_note = body.note
+        await activity.record(
+            db,
+            project_id,
+            activity.SPOTCHECK_CONFIRMED,
+            f"Spot-check: confirmed the exclusion of \u201c{title}\u201d.",
+            user_id=user.id,
+            detail={"article_id": article_id, "note": body.note},
+        )
+    await db.commit()
+    await db.refresh(sr)
+    return _result_to_out(sr, await _criteria_versions(project_id, db))

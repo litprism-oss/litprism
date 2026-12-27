@@ -233,6 +233,9 @@ class ScreeningPreviewResult(BaseModel):
 class ScreeningRunCreate(BaseModel):
     stage: Literal["abstract", "fulltext"] = "abstract"
     chunk_size: int = 50
+    # Human spot-check of model excludes. None = default for the review type; 0 = off.
+    spotcheck_rate: float | None = Field(default=None, ge=0, le=1)
+    spotcheck_min: int | None = Field(default=None, ge=0, le=100_000)
 
 
 class ScreeningRunUpdate(BaseModel):
@@ -257,6 +260,8 @@ class ScreeningRunOut(BaseModel):
     reviewer_name: str | None
     review_notes: str | None
     included_count: int | None = None
+    spotcheck_rate: float | None = None
+    spotcheck_min: int | None = None
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -381,6 +386,8 @@ class ScreeningResultOut(BaseModel):
     criteria_version: int | None = None
     exclusion_reason: str | None = None
     suggested_reason: str | None = None  # model-side hint; never stored as the human's choice
+    spotcheck: bool = False
+    spotcheck_verdict: str | None = None
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -399,6 +406,29 @@ class HumanOverrideRequest(BaseModel):
     decision: Literal["include", "exclude", "uncertain"]
     note: str | None = None
     exclusion_reason: ExclusionReason | None = None
+
+
+class SpotcheckVerdictRequest(BaseModel):
+    verdict: Literal["confirmed", "overturned"]
+    # Only for "overturned": what the article should be. Defaults to include.
+    decision: Literal["include", "uncertain"] = "include"
+    note: str | None = None
+
+
+class SpotcheckSummaryOut(BaseModel):
+    enabled: bool
+    run_id: str | None = None
+    rate: float | None = None
+    minimum: int | None = None
+    excluded_total: int = 0
+    sample_size: int = 0
+    checked: int = 0
+    confirmed: int = 0
+    overturned: int = 0
+    estimated_miss_rate: float | None = None
+    ci_low: float | None = None
+    ci_high: float | None = None
+    advice: Literal["expand_sample"] | None = None
 
 
 class RetryFailedOut(BaseModel):

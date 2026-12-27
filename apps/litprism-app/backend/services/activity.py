@@ -20,12 +20,13 @@ DECISION_OVERRIDDEN = "decision.overridden"
 FULLTEXT_RETRIEVED = "fulltext.retrieved"
 FULLTEXT_STATUS_CHANGED = "fulltext.status_changed"
 EXPORT_DOWNLOADED = "export.downloaded"
+SPOTCHECK_CONFIRMED = "spotcheck.confirmed"
 CALIBRATION_STARTED = "calibration.started"
 CALIBRATION_COMPLETED = "calibration.completed"
 
 # Filter chips on the Activity page → the kinds each one covers.
 KIND_GROUPS: dict[str, tuple[str, ...]] = {
-    "overrides": (DECISION_OVERRIDDEN,),
+    "overrides": (DECISION_OVERRIDDEN, SPOTCHECK_CONFIRMED),
     "criteria": (CRITERIA_SAVED,),
     "runs": (
         SEARCH_LOCKED,
