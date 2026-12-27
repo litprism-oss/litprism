@@ -521,6 +521,8 @@ export interface CalibrationSummary {
   total: number
   agreement: number
   disagreements: number
+  /** Items the model could not assess; left out of agreement and kappa. */
+  errors: number
   kappa: number | null
   kappa_band: string | null
   disagreement_criteria: DisagreementCriterion[]
