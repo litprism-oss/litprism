@@ -99,7 +99,13 @@ export function ScreeningResultsPage() {
     const idx = list.findIndex((a) => a.id === selected.id)
     const next = list[idx + 1] ?? list[idx - 1]
     override.mutate(
-      { articleId: selected.id, decision, note: note || undefined, exclusionReason },
+      {
+        articleId: selected.id,
+        resultId: selected.screening_result?.id,
+        decision,
+        note: note || undefined,
+        exclusionReason,
+      },
       {
         onSuccess: () => {
           toast.success(`Marked as ${decision === 'uncertain' ? 'needs full text' : decision}.`)

@@ -428,6 +428,7 @@ def _result_to_out(
 ) -> ScreeningResultOut:
     hits = [CriteriaHitOut(**h) for h in (sr.criteria_hits or [])]
     return ScreeningResultOut(
+        id=sr.id,
         article_id=sr.article_id,
         decision=_effective_decision(sr),
         confidence=sr.confidence,

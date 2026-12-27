@@ -54,8 +54,10 @@ export function useOverrideDecision(projectId: string) {
       decision,
       note,
       exclusionReason,
+      resultId,
     }: {
       articleId: string
+      resultId?: string
       decision: ScreeningDecision
       note?: string
       exclusionReason?: ExclusionReason
@@ -64,6 +66,7 @@ export function useOverrideDecision(projectId: string) {
         decision,
         note,
         exclusion_reason: exclusionReason,
+        result_id: resultId,
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['screeningResults', projectId] })

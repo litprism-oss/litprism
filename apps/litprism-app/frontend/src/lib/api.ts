@@ -311,7 +311,14 @@ export const api = {
     override: (
       projectId: string,
       articleId: string,
-      body: { decision: ScreeningDecision; note?: string; exclusion_reason?: ExclusionReason },
+      body: {
+        decision: ScreeningDecision
+        note?: string
+        exclusion_reason?: ExclusionReason
+        /** The result row to change (its stage decides whether a reason is required). */
+        result_id?: string
+        stage?: 'abstract' | 'fulltext'
+      },
     ) =>
       request<ScreeningResultOut>(
         `/projects/${projectId}/screening/${articleId}/override`,

@@ -371,6 +371,7 @@ class CriteriaHitOut(BaseModel):
 
 
 class ScreeningResultOut(BaseModel):
+    id: str  # the screening_results row; send it as `result_id` when overriding
     article_id: str
     decision: str
     confidence: float

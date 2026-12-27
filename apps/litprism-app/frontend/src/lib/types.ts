@@ -368,6 +368,7 @@ export interface CriteriaHitOut {
 }
 
 export interface ScreeningResultOut {
+  id: string
   article_id: string
   decision: ScreeningDecision
   confidence: number
