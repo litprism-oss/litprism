@@ -1,47 +1,33 @@
+import { cn } from '@/lib/utils'
+import { Skeleton } from './Skeleton'
+
+const TONES = {
+  default: 'text-ink',
+  include: 'text-include-fg',
+  exclude: 'text-exclude-fg',
+  uncertain: 'text-uncertain-fg',
+  error: 'text-error-fg',
+}
+
 interface StatCardProps {
   label: string
   value?: number | string
-  subtitle?: string
+  hint?: string
+  tone?: keyof typeof TONES
 }
 
-export function StatCard({ label, value, subtitle }: StatCardProps) {
+export function StatCard({ label, value, hint, tone = 'default' }: StatCardProps) {
   return (
-    <div style={{
-      background: 'var(--color-background-secondary)',
-      borderRadius: 'var(--border-radius-md)',
-      padding: 16,
-    }}>
-      <p style={{
-        fontSize: 12,
-        color: 'var(--color-text-secondary)',
-        marginBottom: 6,
-      }}>
-        {label}
-      </p>
+    <div className="rounded-xl border border-line bg-surface p-4">
+      <p className="mb-1.5 text-xs text-text-2">{label}</p>
       {value === undefined ? (
-        <div style={{
-          height: 34,
-          width: 60,
-          background: 'var(--color-border-tertiary)',
-          borderRadius: 4,
-          marginBottom: subtitle ? 6 : 0,
-        }} />
+        <Skeleton className="h-7 w-16" />
       ) : (
-        <p style={{
-          fontSize: 28,
-          fontWeight: 500,
-          color: 'var(--color-text-primary)',
-          lineHeight: 1,
-          marginBottom: subtitle ? 6 : 0,
-        }}>
+        <p className={cn('text-[28px] leading-none font-bold tabular-nums', TONES[tone])}>
           {typeof value === 'number' ? value.toLocaleString() : value}
         </p>
       )}
-      {subtitle && (
-        <p style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
-          {subtitle}
-        </p>
-      )}
+      {hint && <p className="mt-1.5 text-xs text-text-2">{hint}</p>}
     </div>
   )
 }

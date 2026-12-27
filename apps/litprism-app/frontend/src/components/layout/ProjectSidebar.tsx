@@ -1,12 +1,14 @@
 import { useState } from 'react'
 import { Link, useNavigate, useLocation, useParams } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { toast } from 'sonner'
+import { X } from 'lucide-react'
 import { useSearchRuns } from '@/hooks/useSearchRuns'
 import { useUploads } from '@/hooks/useUpload'
 import { useCriteria, useCriteriaHistory } from '@/hooks/useCriteria'
 import { useScreeningRuns } from '@/hooks/useScreening'
 import { api } from '@/lib/api'
+import { cn } from '@/lib/utils'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 
 interface NavItemProps {
   label: string
@@ -91,75 +93,58 @@ interface RunSubItemProps {
 }
 
 function RunSubItem({ label, date, to, active, projectId, runId }: RunSubItemProps) {
-  const [hovered, setHovered] = useState(false)
+  const [confirming, setConfirming] = useState(false)
   const qc = useQueryClient()
   const navigate = useNavigate()
 
   const deleteMutation = useMutation({
     mutationFn: () => api.screening.deleteRun(projectId, runId),
     onSuccess: () => {
+      setConfirming(false)
       qc.invalidateQueries({ queryKey: ['screeningRuns', projectId] })
       navigate(`/projects/${projectId}/screening`)
-    },
-    // e.g. 409 when the run is active or has human-overridden decisions
-    onError: (err) => {
-      toast.error(err instanceof Error ? err.message : 'Failed to remove screening run')
     },
   })
 
   return (
-    <div
-      style={{ position: 'relative' }}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-    >
+    <div className="group relative">
       <Link
         to={to}
-        style={{
-          display: 'block',
-          padding: '5px 32px 5px 28px',
-          fontSize: 12,
-          color: active ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
-          fontWeight: active ? 500 : 400,
-          background: hovered || active ? 'var(--color-background-secondary)' : 'transparent',
-          whiteSpace: 'nowrap',
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          textDecoration: 'none',
-          borderLeft: active ? '2px solid var(--color-text-primary)' : '2px solid transparent',
-        }}
+        className={cn(
+          'block truncate border-l-2 py-[5px] pr-9 pl-7 text-xs no-underline group-hover:bg-muted',
+          active
+            ? 'border-ink bg-muted font-medium text-ink'
+            : 'border-transparent text-text-2',
+        )}
       >
         · {label}
-        {date && (
-          <span style={{ color: 'var(--color-text-tertiary)', fontWeight: 400 }}> · {date}</span>
-        )}
+        {date && <span className="font-normal text-text-3"> · {date}</span>}
       </Link>
-      {hovered && (
-        <button
-          onClick={(e) => {
-            e.preventDefault()
-            if (!deleteMutation.isPending &&
-              window.confirm('Remove these screening results? You won\'t be able to get them back.'))
-              deleteMutation.mutate()
-          }}
-          title="Remove from list"
-          style={{
-            position: 'absolute',
-            right: 8,
-            top: '50%',
-            transform: 'translateY(-50%)',
-            background: 'none',
-            border: 'none',
-            cursor: 'pointer',
-            color: 'var(--color-text-tertiary)',
-            fontSize: 14,
-            lineHeight: 1,
-            padding: '0 2px',
-          }}
-        >
-          ×
-        </button>
-      )}
+      {/* Always in the DOM so that the keyboard can reach it */}
+      <button
+        type="button"
+        onClick={() => setConfirming(true)}
+        title="Remove from list"
+        aria-label={`Remove screening results: ${label}`}
+        className="absolute top-1/2 right-1 flex size-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-text-3 opacity-0 group-hover:opacity-100 hover:text-ink focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none pointer-coarse:opacity-100"
+      >
+        <X className="size-3.5" aria-hidden="true" />
+      </button>
+      <ConfirmDialog
+        open={confirming}
+        title="Remove these screening results?"
+        description="You won't be able to get them back."
+        confirmLabel="Remove"
+        tone="danger"
+        onConfirm={() => deleteMutation.mutate()}
+        onCancel={() => {
+          setConfirming(false)
+          deleteMutation.reset()
+        }}
+        pending={deleteMutation.isPending}
+        // e.g. 409 when the run is active or has human-overridden decisions
+        blockedReason={deleteMutation.error?.message}
+      />
     </div>
   )
 }

@@ -51,6 +51,8 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     const error = await res.json().catch(() => ({ detail: res.statusText }))
     throw new Error((error as { detail?: string }).detail ?? 'Request failed')
   }
+  // 204 No Content (the delete routes) has no body to parse
+  if (res.status === 204) return undefined as T
   return res.json() as Promise<T>
 }
 

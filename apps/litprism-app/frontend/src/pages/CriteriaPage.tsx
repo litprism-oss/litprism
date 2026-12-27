@@ -17,14 +17,15 @@ export function CriteriaPage() {
   const [isDirty, setIsDirty] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
 
-  // Pre-fill from active criteria on load
-  useEffect(() => {
-    if (active) {
-      setInclusion(active.inclusion)
-      setExclusion(active.exclusion)
-      setIsDirty(false)
-    }
-  }, [active?.id])
+  // Pre-fill from the active criteria on load and when a new version becomes active.
+  // Done during render, as React recommends for state that follows other data.
+  const [loadedId, setLoadedId] = useState<string | null>(null)
+  if (active && active.id !== loadedId) {
+    setLoadedId(active.id)
+    setInclusion(active.inclusion)
+    setExclusion(active.exclusion)
+    setIsDirty(false)
+  }
 
   // Warn on navigation away with unsaved changes
   useEffect(() => {

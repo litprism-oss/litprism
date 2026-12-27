@@ -1,36 +1,154 @@
 @import "tailwindcss";
 
+/*
+ * Design tokens (docs/litprism-ui-redesign.md).
+ * Indigo is `primary` / `--color-primary`. `accent` follows the shadcn meaning (the soft
+ * indigo hover and selected background), because the shadcn components use `bg-accent` that way.
+ */
+@theme static {
+  --color-ink: #1c1917;
+  --color-text-2: #57534e;
+  --color-text-3: #78716c;
+  --color-line: #e7e5e4;
+  --color-line-strong: #d6d3d1;
+  --color-surface: #ffffff;
+  --color-page: #fafaf9;
+
+  --color-accent-hover: #3730a3;
+  --color-accent-soft: #eef2ff;
+  --color-accent-soft-2: #e0e7ff;
+
+  --color-include-bg: #e0e7ff;
+  --color-include-fg: #3730a3;
+  --color-exclude-bg: #f5f5f4;
+  --color-exclude-fg: #44403c;
+  --color-uncertain-bg: #fef3c7;
+  --color-uncertain-fg: #92400e;
+  --color-uncertain-bar: #f59e0b;
+  --color-error-bg: #fee2e2;
+  --color-error-fg: #991b1b;
+  --color-error-line: #fecaca;
+
+  --radius-sm: 6px;
+  --radius-md: 8px; /* controls */
+  --radius-lg: 10px; /* banners */
+  --radius-xl: 12px; /* cards */
+
+  --font-sans: "Inter Variable", Inter, system-ui, sans-serif;
+}
+
+/* shadcn/ui variables */
 :root {
-  /* Surfaces */
-  --color-background-primary:   #ffffff;
-  --color-background-secondary: #f5f5f4;
-  --color-background-tertiary:  #fafaf9;
-
-  /* Text */
-  --color-text-primary:   #1c1917;
-  --color-text-secondary: #78716c;
-  --color-text-tertiary:  #a8a29e;
-
-  /* Borders */
-  --color-border-tertiary: #e7e5e4;
-  --color-border-secondary: #d6d3d1;
-
-  /* Border radius */
-  --border-radius-md: 8px;
-  --border-radius-lg: 12px;
+  --background: var(--color-surface);
+  --foreground: var(--color-ink);
+  --card: var(--color-surface);
+  --card-foreground: var(--color-ink);
+  --popover: var(--color-surface);
+  --popover-foreground: var(--color-ink);
+  --primary: #4338ca;
+  --primary-foreground: #ffffff;
+  --secondary: #f5f5f4;
+  --secondary-foreground: var(--color-ink);
+  --muted: #f5f5f4;
+  --muted-foreground: var(--color-text-2);
+  --accent: var(--color-accent-soft);
+  --accent-foreground: var(--color-include-fg);
+  --destructive: var(--color-error-fg);
+  --destructive-foreground: #ffffff;
+  --border: var(--color-line);
+  --input: var(--color-line-strong);
+  --ring: var(--primary);
+  --radius: 8px;
 }
 
-*, *::before, *::after {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
+.dark {
+  --color-ink: #fafaf9;
+  --color-text-2: #d6d3d1;
+  --color-text-3: #a8a29e;
+  --color-line: #44403c;
+  --color-line-strong: #57534e;
+  --color-surface: #1c1917;
+  --color-page: #0c0a09;
+
+  --color-accent-hover: #a5b4fc;
+  --color-accent-soft: #1e1b4b;
+  --color-accent-soft-2: #312e81;
+
+  --color-include-bg: #312e81;
+  --color-include-fg: #e0e7ff;
+  --color-exclude-bg: #292524;
+  --color-exclude-fg: #d6d3d1;
+  --color-uncertain-bg: #451a03;
+  --color-uncertain-fg: #fde68a;
+  --color-uncertain-bar: #f59e0b;
+  --color-error-bg: #450a0a;
+  --color-error-fg: #fecaca;
+  --color-error-line: #7f1d1d;
+
+  --primary: #818cf8;
+  --primary-foreground: #1c1917;
+  --secondary: #292524;
+  --muted: #292524;
+  --destructive: #f87171;
+  --destructive-foreground: #1c1917;
 }
 
-body {
-  font-family: system-ui, -apple-system, sans-serif;
-  background: var(--color-background-tertiary);
-  color: var(--color-text-primary);
-  -webkit-font-smoothing: antialiased;
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}
+
+/* legacy: remove in 17.5 — old names used by the inline styles, pointed at the new tokens */
+:root,
+.dark {
+  --color-background-primary: var(--color-surface);
+  --color-background-secondary: var(--muted);
+  --color-background-tertiary: var(--color-page);
+
+  --color-text-primary: var(--color-ink);
+  --color-text-secondary: var(--color-text-2);
+  --color-text-tertiary: var(--color-text-3);
+
+  --color-border-tertiary: var(--color-line);
+  --color-border-secondary: var(--color-line-strong);
+
+  --border-radius-md: var(--radius-md);
+  --border-radius-lg: var(--radius-xl);
+}
+
+/* In a layer so that utility classes can override these */
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.6;
+    background: var(--color-page);
+    color: var(--color-ink);
+    -webkit-font-smoothing: antialiased;
+  }
 }
 
 /* Phone layout helpers (pages use inline styles, so these override with !important) */
