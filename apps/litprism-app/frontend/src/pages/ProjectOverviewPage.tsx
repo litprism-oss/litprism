@@ -15,6 +15,7 @@ import { Banner } from '@/components/common/Banner'
 import { ReviewTypeBadge } from '@/components/projects/ReviewTypeBadge'
 import { EditProjectDialog } from '@/components/projects/EditProjectDialog'
 import { Button } from '@/components/ui/button'
+import { RecentActivity } from '@/components/projects/RecentActivity'
 import type { ScreeningRunOut } from '@/lib/types'
 
 function eta(run: ScreeningRunOut): string | null {
@@ -218,7 +219,7 @@ export function ProjectOverviewPage() {
         </section>
       )}
 
-      {/* Recent activity arrives in Session 18.1. */}
+      <RecentActivity projectId={projectId} />
 
       <EditProjectDialog
         key={`${project.name}|${project.research_question ?? ''}|${editing}`}

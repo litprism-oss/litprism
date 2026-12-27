@@ -365,6 +365,8 @@ class ScreeningResultOut(BaseModel):
     human_override: bool
     human_decision: str | None
     human_note: str | None
+    prompt_version: str | None = None
+    criteria_version: int | None = None
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -489,3 +491,20 @@ class BenchmarkDatasetOut(BaseModel):
     record_count: int
     relevant_count: int
     latest_run: BenchmarkRunOut | None = None
+
+
+class ActivityEventOut(BaseModel):
+    id: str
+    kind: str
+    summary: str
+    detail: dict | None = None
+    created_at: datetime
+    user_id: str | None = None
+    user_name: str | None = None
+    user_initials: str | None = None
+
+
+class ActivityEventListOut(BaseModel):
+    items: list[ActivityEventOut]
+    # Pass as `before` to fetch the next (older) page; null when there is no more.
+    next_before: str | None = None

@@ -5,11 +5,12 @@ from typing import Annotated
 from db.engine import get_db
 from db.models import Article, Project, ScreeningResult, ScreeningRun
 from db.models import Criteria as DBCriteria
-from dependencies import get_owned_project, require_member
+from dependencies import CurrentUser, get_owned_project, require_member
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from litprism.screen.criteria import Criteria
 from litprism.screen.models import ReviewType as ScreenReviewType
 from litprism.screen.screener import Screener
+from services import activity
 from services.label_check import compare, parse_labels
 from services.screening import get_fulltext_eligible_articles
 from sqlalchemy import case, func, select
@@ -110,6 +111,10 @@ async def screening_preview(
 # ---------------------------------------------------------------------------
 
 
+def _stage_label(stage: str) -> str:
+    return "full-text" if stage == "fulltext" else "title and abstract"
+
+
 @router.post(
     "/{project_id}/screening/run",
     status_code=202,
@@ -120,6 +125,7 @@ async def create_or_resume_screening_run(
     project_id: str,
     body: ScreeningRunCreate,
     db: DB,
+    user: CurrentUser,
 ) -> ScreeningRunOut:
     """
     Creates a new screening run or resumes an existing incomplete one.
@@ -166,6 +172,15 @@ async def create_or_resume_screening_run(
         if existing_run.status == "paused":
             existing_run.status = "pending"
         existing_run.resumed_at = datetime.now(UTC)
+        await activity.record(
+            db,
+            project_id,
+            activity.SCREENING_RESUMED,
+            f"Resumed {_stage_label(existing_run.stage)} screening "
+            f"(criteria version {active_criteria.version}).",
+            user_id=user.id,
+            detail={"run_id": existing_run.id, "stage": existing_run.stage},
+        )
         await db.commit()
         screen_coordinator.delay(existing_run.id)
         return existing_run
@@ -188,6 +203,20 @@ async def create_or_resume_screening_run(
         created_at=datetime.now(UTC),
     )
     db.add(new_run)
+    await activity.record(
+        db,
+        project_id,
+        activity.SCREENING_STARTED,
+        f"Started {_stage_label(body.stage)} screening of {total_articles} articles "
+        f"(criteria version {active_criteria.version}).",
+        user_id=user.id,
+        detail={
+            "run_id": new_run.id,
+            "stage": body.stage,
+            "criteria_version": active_criteria.version,
+            "total_articles": total_articles,
+        },
+    )
     await db.commit()
     screen_coordinator.delay(new_run.id)
     return new_run
@@ -250,6 +279,7 @@ async def resume_screening_run(
     project_id: str,
     run_id: str,
     db: DB,
+    user: CurrentUser,
 ) -> ScreeningRunOut:
     run = await db.get(ScreeningRun, run_id)
     if run is None or run.project_id != project_id:
@@ -266,6 +296,14 @@ async def resume_screening_run(
         )
     run.status = "pending"
     run.resumed_at = datetime.now(UTC)
+    await activity.record(
+        db,
+        project_id,
+        activity.SCREENING_RESUMED,
+        f"Resumed {_stage_label(run.stage)} screening.",
+        user_id=user.id,
+        detail={"run_id": run.id, "stage": run.stage},
+    )
     await db.commit()
     screen_coordinator.delay(run.id)
     return run
@@ -292,6 +330,7 @@ async def delete_screening_run(
     project_id: str,
     run_id: str,
     db: DB,
+    user: CurrentUser,
 ) -> None:
     run = await db.get(ScreeningRun, run_id)
     if run is None or run.project_id != project_id:
@@ -314,6 +353,14 @@ async def delete_screening_run(
     # Delete associated results then the run itself
     for r in results:
         await db.delete(r)
+    await activity.record(
+        db,
+        project_id,
+        activity.SCREENING_CANCELLED,
+        f"Discarded a {_stage_label(run.stage)} screening run with {len(results)} results.",
+        user_id=user.id,
+        detail={"run_id": run_id, "stage": run.stage},
+    )
     await db.delete(run)
     await db.commit()
 
@@ -323,6 +370,7 @@ async def cancel_screening_run(
     project_id: str,
     run_id: str,
     db: DB,
+    user: CurrentUser,
 ) -> ScreeningRunOut:
     run = await db.get(ScreeningRun, run_id)
     if run is None or run.project_id != project_id:
@@ -333,6 +381,15 @@ async def cancel_screening_run(
             detail=f"Cannot pause a run with status '{run.status}'",
         )
     run.status = "paused"
+    await activity.record(
+        db,
+        project_id,
+        activity.SCREENING_PAUSED,
+        f"Paused {_stage_label(run.stage)} screening at {run.screened_count} "
+        f"of {run.total_articles} articles.",
+        user_id=user.id,
+        detail={"run_id": run.id, "stage": run.stage},
+    )
     await db.commit()
     return run
 
@@ -346,7 +403,9 @@ def _effective_decision(sr: ScreeningResult) -> str:
     return sr.human_decision if sr.human_override and sr.human_decision else sr.decision
 
 
-def _result_to_out(sr: ScreeningResult) -> ScreeningResultOut:
+def _result_to_out(
+    sr: ScreeningResult, criteria_versions: dict[str, int] | None = None
+) -> ScreeningResultOut:
     hits = [CriteriaHitOut(**h) for h in (sr.criteria_hits or [])]
     return ScreeningResultOut(
         article_id=sr.article_id,
@@ -360,7 +419,16 @@ def _result_to_out(sr: ScreeningResult) -> ScreeningResultOut:
         human_override=sr.human_override,
         human_decision=sr.human_decision,
         human_note=sr.human_note,
+        prompt_version=sr.prompt_version,
+        criteria_version=(criteria_versions or {}).get(sr.criteria_id),
     )
+
+
+async def _criteria_versions(project_id: str, db: AsyncSession) -> dict[str, int]:
+    rows = await db.execute(
+        select(DBCriteria.id, DBCriteria.version).where(DBCriteria.project_id == project_id)
+    )
+    return {cid: v for cid, v in rows.all()}
 
 
 @router.get("/{project_id}/screening/results", response_model=ArticleWithResultListOut)
@@ -440,9 +508,10 @@ async def list_screening_results(
         )
     ).all()
 
+    versions = await _criteria_versions(project_id, db)
     items: list[ArticleWithResult] = []
     for article, sr in rows:
-        result_out = _result_to_out(sr) if sr is not None else None
+        result_out = _result_to_out(sr, versions) if sr is not None else None
         aw = ArticleWithResult.model_validate(article)
         aw.screening_result = result_out
         items.append(aw)
@@ -522,6 +591,7 @@ async def override_screening_decision(
     article_id: str,
     body: HumanOverrideRequest,
     db: DB,
+    user: CurrentUser,
 ) -> ScreeningResultOut:
     """Apply a human override to the latest screening result for an article."""
     project = await db.get(Project, project_id)
@@ -544,13 +614,33 @@ async def override_screening_decision(
             detail="No screening result found for this article",
         )
 
+    before = _effective_decision(sr)
+    article = await db.get(Article, article_id)
+    title = (article.title if article else None) or "Untitled article"
+    if len(title) > 80:
+        title = title[:77].rstrip() + "..."
     sr.human_override = True
     sr.human_decision = body.decision
     sr.human_note = body.note
     sr.overridden_at = datetime.now(UTC)
+    sr.overridden_by = user.id
+    await activity.record(
+        db,
+        project_id,
+        activity.DECISION_OVERRIDDEN,
+        f"Changed \u201c{title}\u201d from {before.capitalize()} to {body.decision.capitalize()}.",
+        user_id=user.id,
+        detail={
+            "article_id": article_id,
+            "from": before,
+            "to": body.decision,
+            "note": body.note,
+            "stage": sr.stage,
+        },
+    )
     await db.commit()
     await db.refresh(sr)
-    return _result_to_out(sr)
+    return _result_to_out(sr, await _criteria_versions(project_id, db))
 
 
 # ---------------------------------------------------------------------------
@@ -629,6 +719,7 @@ async def start_fulltext_screening(
     project_id: str,
     body: ScreeningRunCreate,
     db: DB,
+    user: CurrentUser,
 ) -> ScreeningRunOut:
     """
     Start a full-text screening run targeting uncertain articles that have
@@ -673,6 +764,20 @@ async def start_fulltext_screening(
         created_at=datetime.now(UTC),
     )
     db.add(run)
+    await activity.record(
+        db,
+        project_id,
+        activity.SCREENING_STARTED,
+        f"Started full-text screening of {len(to_screen)} articles "
+        f"(criteria version {criteria.version}).",
+        user_id=user.id,
+        detail={
+            "run_id": run.id,
+            "stage": "fulltext",
+            "criteria_version": criteria.version,
+            "total_articles": len(to_screen),
+        },
+    )
     await db.commit()
 
     screen_coordinator.delay(run.id)

@@ -125,6 +125,11 @@ export function ResultDetail({ article, pending, onDecide, onBack }: Props) {
             Keyboard: <kbd>J</kbd>/<kbd>K</kbd> next or previous · <kbd>I</kbd> include · <kbd>E</kbd> exclude · <kbd>F</kbd> send to full text · <kbd>/</kbd> search
           </p>
           <p className="mt-2 text-xs text-text-3">“Full text” keeps it as uncertain so you can read the full paper.</p>
+          <p className="mt-2 text-xs text-text-3" data-testid="audit-footer">
+            {result.model_used}
+            {result.prompt_version ? ` · prompt v${result.prompt_version}` : ''}
+            {result.criteria_version ? ` · criteria v${result.criteria_version}` : ''} recorded
+          </p>
         </div>
       )}
     </article>

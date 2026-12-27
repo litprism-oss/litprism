@@ -9,6 +9,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -281,6 +282,10 @@ class ScreeningResult(Base):
     human_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     screened_at: Mapped[str] = mapped_column(DateTime(timezone=True), nullable=False)
     overridden_at: Mapped[str | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    prompt_version: Mapped[str | None] = mapped_column(String, nullable=True)
+    overridden_by: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
 
     article: Mapped["Article"] = relationship(back_populates="screening_results")
     project: Mapped["Project"] = relationship(back_populates="screening_results")
@@ -310,6 +315,27 @@ class ScreeningRun(Base):
 
     project: Mapped["Project"] = relationship(back_populates="screening_runs")
     criteria: Mapped["Criteria"] = relationship(back_populates="screening_runs")
+
+
+class ActivityEvent(Base):
+    """Append-only project history (audit trail). No update or delete route exists."""
+
+    __tablename__ = "activity_events"
+    __table_args__ = (Index("ix_activity_events_project_created", "project_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    project_id: Mapped[str] = mapped_column(
+        String, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    user_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    detail: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
 
 
 class ChatMessage(Base):

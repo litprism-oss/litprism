@@ -31,6 +31,8 @@ import type {
   LabelCheckOut,
   BenchmarkDatasetOut,
   BenchmarkRunOut,
+  ActivityEventListOut,
+  ActivityFilter,
 } from '@/lib/types'
 import { getAccessToken } from '@/lib/supabase'
 
@@ -283,6 +285,19 @@ export const api = {
   export_: {
     download: (projectId: string, format: string) =>
       authFetch(`/projects/${projectId}/export/${format}`).then(r => r.blob()),
+  },
+  activity: {
+    list: (
+      projectId: string,
+      opts: { kind?: ActivityFilter; before?: string | null; limit?: number } = {},
+    ) => {
+      const params = new URLSearchParams()
+      if (opts.kind && opts.kind !== 'all') params.set('kind', opts.kind)
+      if (opts.before) params.set('before', opts.before)
+      if (opts.limit) params.set('limit', String(opts.limit))
+      const qs = params.toString()
+      return request<ActivityEventListOut>(`/projects/${projectId}/activity${qs ? `?${qs}` : ''}`)
+    },
   },
   fulltext: {
     trigger: (projectId: string) =>

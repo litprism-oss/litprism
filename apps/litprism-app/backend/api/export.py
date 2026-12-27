@@ -11,9 +11,15 @@ from db.models import (
     SourceQuery,
     UploadRecord,
 )
-from dependencies import get_owned_project
+from dependencies import CurrentUser, get_owned_project
 from fastapi import APIRouter, Depends, HTTPException, Query
-from services.export import export_articles, generate_prisma_s_docx, load_ai_use
+from services import activity
+from services.export import (
+    build_audit_log_csv,
+    export_articles,
+    generate_prisma_s_docx,
+    load_ai_use,
+)
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import Response
@@ -136,8 +142,34 @@ async def get_prisma_counts(project_id: str, db: DB) -> PRISMAFlowCountsOut:
     return await _prisma_counts(project_id, source_queries, upload_records, db)
 
 
+async def _record_download(db: AsyncSession, project_id: str, user_id: str, what: str) -> None:
+    await activity.record(
+        db,
+        project_id,
+        activity.EXPORT_DOWNLOADED,
+        f"Downloaded {what}.",
+        user_id=user_id,
+        detail={"export": what},
+    )
+    await db.commit()
+
+
+@router.get("/{project_id}/export/audit-log")
+async def export_audit_log(project_id: str, db: DB, user: CurrentUser) -> Response:
+    """CSV of every screening result with the model, prompt, criteria and human decision."""
+    if await db.get(Project, project_id) is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    body = await build_audit_log_csv(project_id, db)
+    await _record_download(db, project_id, user.id, "the screening audit log")
+    return Response(
+        content=body,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="audit-log_{date.today()}.csv"'},
+    )
+
+
 @router.get("/{project_id}/export/prisma-s")
-async def export_prisma_s(project_id: str, db: DB) -> Response:
+async def export_prisma_s(project_id: str, db: DB, user: CurrentUser) -> Response:
     project = await db.get(Project, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
@@ -152,6 +184,7 @@ async def export_prisma_s(project_id: str, db: DB) -> Response:
     )
     safe_name = project.name.replace(" ", "_")
     filename = f"PRISMA-S_{safe_name}_{date.today()}.docx"
+    await _record_download(db, project_id, user.id, "the PRISMA-S search report")
 
     return Response(
         content=docx_bytes,
@@ -165,12 +198,19 @@ async def export(
     project_id: str,
     fmt: Literal["ris", "nbib", "csv", "json", "asreview"],
     db: DB,
+    user: CurrentUser,
     decision: str | None = Query(None),
 ) -> Response:
     if await db.get(Project, project_id) is None:
         raise HTTPException(status_code=404, detail="Project not found")
 
     file_bytes, filename = await export_articles(project_id, db, decision, fmt)
+    await _record_download(
+        db,
+        project_id,
+        user.id,
+        f"articles as {fmt.upper()}" + (f" ({decision} only)" if decision else ""),
+    )
 
     return Response(
         content=file_bytes,

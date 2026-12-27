@@ -4,6 +4,7 @@ from db.engine import get_db
 from db.models import Article, Criteria, Project, ScreeningResult
 from dependencies import CurrentUser, OwnedProject
 from fastapi import APIRouter, Depends, status
+from services import activity
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -86,6 +87,14 @@ async def create_project(body: ProjectCreate, user: CurrentUser, db: DB) -> Proj
         owner_id=user.id,
     )
     db.add(project)
+    await db.flush()
+    await activity.record(
+        db,
+        project.id,
+        activity.PROJECT_CREATED,
+        f"Created the review \u201c{project.name}\u201d.",
+        user_id=user.id,
+    )
     await db.commit()
     await db.refresh(project)
     return project
