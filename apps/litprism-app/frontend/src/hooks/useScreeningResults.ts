@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/lib/api'
-import type { ArticleWithResult, ScreeningDecision } from '@/lib/types'
+import type { ArticleWithResult, ExclusionReason, ScreeningDecision } from '@/lib/types'
 
 export function useScreeningResults(
   projectId: string,
@@ -47,11 +47,21 @@ export function useOverrideDecision(projectId: string) {
       articleId,
       decision,
       note,
+      exclusionReason,
     }: {
       articleId: string
       decision: ScreeningDecision
       note?: string
-    }) => api.screeningResults.override(projectId, articleId, { decision, note }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['screeningResults', projectId] }),
+      exclusionReason?: ExclusionReason
+    }) =>
+      api.screeningResults.override(projectId, articleId, {
+        decision,
+        note,
+        exclusion_reason: exclusionReason,
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['screeningResults', projectId] })
+      qc.invalidateQueries({ queryKey: ['prisma', projectId] })
+    },
   })
 }

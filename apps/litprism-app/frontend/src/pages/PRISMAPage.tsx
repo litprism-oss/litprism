@@ -4,6 +4,7 @@ import { CircleCheck, Circle, Download, Printer } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn, formatCount } from '@/lib/utils'
+import { reasonLabel, sortedReasons } from '@/lib/exclusion'
 import type { PRISMAFlowCounts } from '@/lib/types'
 import { usePrismaCounts } from '@/hooks/usePrisma'
 import { useFulltextStatus } from '@/hooks/useFulltext'
@@ -70,6 +71,7 @@ function Row({ main, side }: { main: ReactNode; side?: ReactNode }) {
 function Diagram({ counts }: { counts: PRISMAFlowCounts }) {
   const identified = counts.db_records + counts.other_records
   const pending = counts.fulltext_assessed === null
+  const reasons = sortedReasons(counts.fulltext_excluded_by_reason ?? {})
 
   return (
     <div className="flex flex-col gap-3" id="prisma-diagram">
@@ -101,6 +103,24 @@ function Diagram({ counts }: { counts: PRISMAFlowCounts }) {
         <Row
           main={
             <FlowBox
+              tone={counts.reports_sought > 0 ? 'main' : 'pending'}
+              label="Reports sought for retrieval"
+              count={counts.reports_sought > 0 ? counts.reports_sought : null}
+              sub={counts.reports_sought > 0 ? 'Articles sent to full-text review' : 'Appears once articles go to full text'}
+            />
+          }
+          side={
+            <FlowBox
+              tone={counts.reports_sought > 0 ? 'side' : 'pending'}
+              label="Reports not retrieved"
+              count={counts.reports_sought > 0 ? counts.reports_not_retrieved : null}
+            />
+          }
+        />
+        <Arrow />
+        <Row
+          main={
+            <FlowBox
               tone={pending ? 'pending' : 'main'}
               label="Assessed at full text"
               count={counts.fulltext_assessed}
@@ -112,10 +132,23 @@ function Diagram({ counts }: { counts: PRISMAFlowCounts }) {
               tone={pending ? 'pending' : 'side'}
               label="Reports excluded"
               count={counts.fulltext_excluded}
+              sub={pending ? undefined : 'With a reason each, listed below'}
             />
           }
         />
       </Section>
+      {reasons.length > 0 && (
+        <Section title="Reports excluded, with reasons">
+          <ul className="divide-y divide-line text-[13px]" data-testid="prisma-reasons">
+            {reasons.map(([key, n]) => (
+              <li key={key} className="flex justify-between gap-2 py-1.5">
+                <span className="text-ink">{reasonLabel(key)}</span>
+                <span className="font-semibold text-ink tabular-nums">n = {formatCount(n)}</span>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
       <Section title="Included">
         <FlowBox tone="final" label="Studies included in review" count={counts.studies_included} />
       </Section>

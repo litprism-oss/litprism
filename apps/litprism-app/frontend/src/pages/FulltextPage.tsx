@@ -9,6 +9,7 @@ import { PageHeader } from '@/components/common/PageHeader'
 import { EmptyState } from '@/components/common/EmptyState'
 import { Skeleton } from '@/components/common/Skeleton'
 import { Button } from '@/components/ui/button'
+import { NeedsPdfTable } from '@/components/fulltext/NeedsPdfTable'
 import { FulltextRetrievalPanel } from '@/components/fulltext/FulltextRetrievalPanel'
 
 /** Full text step: retrieval stats, what needs the user, then full-text screening. */
@@ -24,6 +25,7 @@ export function FulltextPage() {
 
   const { data: status } = useFulltextStatus(projectId)
   const needYou = status ? status.unavailable + status.error : undefined
+  const notRetrievable = status?.not_retrievable ?? 0
 
   const header = (
     <PageHeader
@@ -72,6 +74,11 @@ export function FulltextPage() {
           hint="Paywalled or not found"
         />
       </div>
+      {notRetrievable > 0 && (
+        <p className="text-[13px] text-text-2">
+          {notRetrievable.toLocaleString()} marked not retrievable. They are reported as such in the PRISMA flow.
+        </p>
+      )}
       {needYou !== undefined && needYou > 0 && (
         <Banner tone="info" title={`${needYou.toLocaleString()} articles need a PDF from you`}>
           Some full texts are behind a paywall or could not be found. They stay in the review as
@@ -83,6 +90,7 @@ export function FulltextPage() {
         </Banner>
       )}
       <FulltextRetrievalPanel projectId={projectId} uncertainCount={uncertainData?.total ?? 0} />
+      <NeedsPdfTable projectId={projectId} />
       <p className="text-[13px] text-text-2">
         Decisions from full-text screening appear in{' '}
         <Link to={`${base}/screening/results`} className="font-medium text-primary hover:underline">
