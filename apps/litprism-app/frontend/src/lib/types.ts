@@ -116,6 +116,40 @@ export interface ArticleOut {
   pub_date: string | null
   publication_year: number | null
   created_at: string
+  decision: ScreeningDecision | null
+}
+
+export interface ArticleCountsOut {
+  kept: number
+  duplicates: number
+  no_abstract: number
+  not_screened: number
+}
+
+export interface DuplicateOut {
+  id: string
+  duplicate_title: string | null
+  kept_article_id: string
+  kept_title: string | null
+  match_type: string
+  similarity_score: number | null
+}
+
+export interface DuplicateListOut {
+  items: DuplicateOut[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export interface UploadDryRunOut {
+  dry_run: boolean
+  total_parsed: number
+  has_title: number
+  has_abstract: number
+  has_authors: number
+  has_doi: number
+  sample_titles: string[]
 }
 
 export interface ArticleListOut {

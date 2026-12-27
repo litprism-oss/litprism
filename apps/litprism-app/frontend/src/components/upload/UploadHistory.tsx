@@ -1,54 +1,45 @@
+import { Link } from 'react-router-dom'
 import type { UploadRecordOut } from '@/lib/types'
-import { formatDate, formatCount } from '@/lib/utils'
+import { formatDate } from '@/lib/utils'
 
 interface UploadHistoryProps {
+  projectId: string
   uploads: UploadRecordOut[]
 }
 
-export function UploadHistory({ uploads }: UploadHistoryProps) {
-  if (uploads.length === 0) {
-    return (
-      <p style={{ fontSize: '13px', color: 'var(--color-text-secondary)' }}>
-        No uploads yet — drag a file above to get started.
-      </p>
-    )
-  }
-
+export function UploadHistory({ projectId, uploads }: UploadHistoryProps) {
   return (
-    <div>
-      {uploads.map((u) => (
-        <div
-          key={u.id}
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            padding: '8px 0',
-            borderBottom: '0.5px solid var(--color-border-tertiary)',
-          }}
-        >
-          <span style={{ fontSize: '13px', color: 'var(--color-text-primary)' }}>
-            {u.filename}
-          </span>
-          <div style={{ display: 'flex', gap: '10px', alignItems: 'center', fontSize: '12px', color: 'var(--color-text-secondary)' }}>
-            {u.source_label && (
-              <span
-                style={{
-                  fontSize: '11px',
-                  padding: '2px 8px',
-                  borderRadius: '99px',
-                  background: 'var(--color-background-secondary)',
-                  color: 'var(--color-text-secondary)',
-                }}
-              >
-                {u.source_label}
-              </span>
-            )}
-            <span>{formatCount(u.record_count)} records</span>
-            <span>{formatDate(u.uploaded_at)}</span>
-          </div>
-        </div>
-      ))}
+    <div className="overflow-x-auto rounded-xl border border-line bg-surface">
+      <table className="w-full border-collapse text-left text-sm">
+        <caption className="sr-only">Earlier uploads</caption>
+        <thead>
+          <tr className="border-b border-line bg-muted text-xs text-text-2">
+            <th scope="col" className="px-4 py-2 font-semibold">File</th>
+            <th scope="col" className="px-4 py-2 font-semibold">Source</th>
+            <th scope="col" className="px-4 py-2 text-right font-semibold">Records</th>
+            <th scope="col" className="px-4 py-2 font-semibold">Added</th>
+          </tr>
+        </thead>
+        <tbody>
+          {uploads.map((u) => (
+            <tr key={u.id} className="border-b border-line last:border-b-0">
+              <td className="px-4 py-3">
+                <Link
+                  to={`/projects/${projectId}/articles?upload_record_id=${u.id}`}
+                  className="font-medium text-primary underline-offset-2 hover:underline"
+                >
+                  {u.filename}
+                </Link>
+              </td>
+              <td className="px-4 py-3 text-text-2">{u.source_label ?? 'Not given'}</td>
+              <td className="px-4 py-3 text-right tabular-nums">
+                {u.record_count.toLocaleString()}
+              </td>
+              <td className="px-4 py-3 whitespace-nowrap text-text-2">{formatDate(u.uploaded_at)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   )
 }

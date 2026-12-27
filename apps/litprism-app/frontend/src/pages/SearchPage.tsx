@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { Lock } from 'lucide-react'
+import { toast } from 'sonner'
 import {
   useSearchRuns,
   useCreateSearchRun,
@@ -10,58 +11,49 @@ import {
 } from '@/hooks/useSearchRuns'
 import { useSearchProgress, type SearchProgressEvent } from '@/hooks/useSearchProgress'
 import { useProject } from '@/hooks/useProjects'
-import { PICOForm } from '@/components/search/PICOForm'
+import { ConceptBlocks } from '@/components/search/ConceptBlocks'
+import { EMPTY_TERMS, parsePico, termsToQuery, type PICOTerms, type Source } from '@/lib/search'
 import { QueryPreview } from '@/components/search/QueryPreview'
 import { FilterPanel, type SearchFilters } from '@/components/search/FilterPanel'
 import { SourceSelector } from '@/components/search/SourceSelector'
 import { SearchScopePreview } from '@/components/search/SearchScopePreview'
 import { SearchProgress } from '@/components/search/SearchProgress'
+import { Banner } from '@/components/common/Banner'
+import { PageHeader } from '@/components/common/PageHeader'
+import { Button } from '@/components/ui/button'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Textarea } from '@/components/ui/textarea'
 import type { SearchPreviewResponse } from '@/lib/types'
 
 type Mode = 'pico' | 'freetext'
-type Source = 'pubmed' | 'europepmc' | 'semanticscholar'
-type PageState = 'building' | 'previewing' | 'previewed' | 'running' | 'complete'
+type PageState = 'building' | 'running' | 'complete'
 
-interface PICOValues {
-  population: string
-  intervention: string
-  comparator: string
-  outcome: string
-}
-
-function buildQueryNatural(mode: Mode, pico: PICOValues, freeText: string): string {
-  if (mode === 'freetext') return freeText
-  return [pico.population, pico.intervention, pico.comparator, pico.outcome]
-    .filter(Boolean)
-    .join(' ')
+function runErrorMessage(err: unknown): string {
+  const message = err instanceof Error ? err.message : 'Something went wrong.'
+  if (/429|too many|rate/i.test(message)) {
+    return 'A source is limiting how fast we can ask. Wait a minute, then run the search again. Nothing was lost.'
+  }
+  return message
 }
 
 export function SearchPage() {
   const { projectId = '' } = useParams()
 
   const [mode, setMode] = useState<Mode>('pico')
-  const [picoValues, setPicoValues] = useState<PICOValues>({
-    population: '',
-    intervention: '',
-    comparator: '',
-    outcome: '',
-  })
+  const [terms, setTerms] = useState<PICOTerms>(EMPTY_TERMS)
   const [freeText, setFreeText] = useState('')
   const [filters, setFilters] = useState<SearchFilters>({})
-  const [selectedSources, setSelectedSources] = useState<Source[]>([
-    'pubmed',
-    'europepmc',
-    'semanticscholar',
-  ])
+  const [selectedSources, setSelectedSources] = useState<Source[]>(['pubmed', 'europepmc', 'semanticscholar'])
   const [pageState, setPageState] = useState<PageState>('building')
   const [draftRunId, setDraftRunId] = useState<string | null>(null)
-  const [lastPreviewedAt, setLastPreviewedAt] = useState<Date | null>(null)
+  const [activeRunId, setActiveRunId] = useState<string | null>(null)
   const [previewData, setPreviewData] = useState<SearchPreviewResponse | null>(null)
   const [previewError, setPreviewError] = useState<Error | null>(null)
   const [startedAt, setStartedAt] = useState<Date | null>(null)
 
   const hasInitialized = useRef(false)
   const lastSavedQuery = useRef<string | null>(null)
+  const previewSeq = useRef(0)
 
   const { data: project } = useProject(projectId)
   const { data: searchRunsData } = useSearchRuns(projectId)
@@ -72,7 +64,7 @@ export function SearchPage() {
   const { events, clearEvents } = useSearchProgress(projectId)
 
   // Restore the form from an existing draft, once. Done during render, as React recommends
-  // for state that follows other data.
+  // for state that follows other data. With no saved query, start from the review's PICO.
   const [restored, setRestored] = useState(false)
   if (!restored && searchRunsData && project) {
     setRestored(true)
@@ -82,14 +74,22 @@ export function SearchPage() {
       if (draft.query_natural) {
         setMode('freetext')
         setFreeText(draft.query_natural)
+      } else {
+        setTerms(parsePico(project.description))
       }
-      if (draft.filters) {
-        setFilters(draft.filters as SearchFilters)
-      }
-      if (draft.sources?.length) {
-        setSelectedSources(draft.sources as Source[])
-      }
+      if (draft.filters) setFilters(draft.filters as SearchFilters)
+      if (draft.sources?.length) setSelectedSources(draft.sources as Source[])
+    } else {
+      setTerms(parsePico(project.description))
     }
+  }
+
+  // A search that is already running (the page was reloaded) shows its progress.
+  const lockedRun = searchRunsData?.find((r) => r.status === 'locked')
+  if (restored && pageState === 'building' && lockedRun) {
+    setPageState('running')
+    setActiveRunId(lockedRun.id)
+    setStartedAt(lockedRun.locked_at ? new Date(lockedRun.locked_at) : null)
   }
 
   // Remember what the draft holds, or create a draft if there is none
@@ -101,17 +101,21 @@ export function SearchPage() {
     if (draft) {
       if (draft.query_natural) lastSavedQuery.current = draft.query_natural
     } else {
-      createRun.mutateAsync({ review_type: project.review_type, sources: selectedSources }).then((newRun) => {
-        setDraftRunId(newRun.id)
-        lastSavedQuery.current = ''
-      }).catch(() => {})
+      createRun
+        .mutateAsync({ review_type: project.review_type, sources: selectedSources })
+        .then((newRun) => {
+          setDraftRunId(newRun.id)
+          lastSavedQuery.current = ''
+        })
+        .catch(() => {})
     }
   }, [searchRunsData, project]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  const currentQuery = mode === 'freetext' ? freeText : termsToQuery(terms)
+
   // Debounced save on query/filter changes
   useEffect(() => {
-    if (!draftRunId || pageState === 'running' || pageState === 'complete') return
-    const currentQuery = buildQueryNatural(mode, picoValues, freeText)
+    if (!draftRunId || pageState !== 'building') return
     if (currentQuery === lastSavedQuery.current) return
 
     const timer = setTimeout(() => {
@@ -123,187 +127,222 @@ export function SearchPage() {
       }
     }, 500)
     return () => clearTimeout(timer)
-  }, [picoValues, freeText, mode, filters, draftRunId]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [currentQuery, mode, filters, draftRunId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Save sources immediately when selection changes
   useEffect(() => {
-    if (!draftRunId || pageState === 'running' || pageState === 'complete') return
+    if (!draftRunId || pageState !== 'building') return
     updateRun.mutate({ sources: selectedSources })
   }, [selectedSources, draftRunId]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const currentQuery = buildQueryNatural(mode, picoValues, freeText)
-
   // Derive the displayed PubMed query
   const draftRun = searchRunsData?.find((r) => r.id === draftRunId)
-  const canonicalQuery = mode === 'freetext'
-    ? (currentQuery || null)
-    : (draftRun?.query_generated ?? draftRun?.query_final ?? null)
+  const canonicalQuery =
+    mode === 'freetext' ? currentQuery || null : (draftRun?.query_generated ?? draftRun?.query_final ?? null)
 
-  const handlePreview = () => {
+  const runPreview = useCallback(() => {
     if (!canonicalQuery) return
-    setPageState('previewing')
+    const seq = ++previewSeq.current
     setPreviewError(null)
     previewMutation.mutate(
       { query_final: canonicalQuery, filters: filters as Record<string, unknown>, sources: selectedSources },
       {
         onSuccess: (data) => {
-          setPreviewData(data)
-          setLastPreviewedAt(new Date())
-          setPageState('previewed')
+          if (seq === previewSeq.current) setPreviewData(data)
         },
         onError: (err) => {
-          setPreviewError(err instanceof Error ? err : new Error('Preview failed'))
-          setPageState('previewed')
+          if (seq === previewSeq.current) setPreviewError(err instanceof Error ? err : new Error('Preview failed'))
         },
       },
     )
-  }
+  }, [canonicalQuery, filters, selectedSources, previewMutation])
+
+  // Keep the estimate live: re-run it shortly after the query, filters or sources settle.
+  const filtersKey = JSON.stringify(filters)
+  const sourcesKey = selectedSources.join(',')
+  useEffect(() => {
+    if (pageState !== 'building' || !canonicalQuery) return
+    const timer = setTimeout(runPreview, 1000)
+    return () => clearTimeout(timer)
+  }, [canonicalQuery, filtersKey, sourcesKey, pageState]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleExecute = useCallback(() => {
     if (!draftRunId) return
     clearEvents()
     executeSearch.mutate(undefined, {
       onSuccess: () => {
+        setActiveRunId(draftRunId)
         setStartedAt(new Date())
         setPageState('running')
       },
-      onError: () => {},
     })
   }, [draftRunId, clearEvents, executeSearch])
 
-  const queryFinal = draftRun?.query_final ?? null
-  const hasFieldTags = /\[(tiab|MeSH|ti|ab|pt|la|au)\]/i.test(queryFinal ?? '')
-  const hasRefinedQuery = !!queryFinal && hasFieldTags
+  const handleSaveDraft = () => {
+    if (!draftRunId) return
+    lastSavedQuery.current = currentQuery
+    updateRun.mutate(
+      {
+        query_natural: currentQuery,
+        ...(mode === 'freetext' ? { query_final: currentQuery } : {}),
+        filters: filters as Record<string, unknown>,
+        sources: selectedSources,
+      },
+      {
+        onSuccess: () => toast.success('Draft saved'),
+        onError: (err) => toast.error(`The draft wasn't saved: ${err.message}`),
+      },
+    )
+  }
 
-  const canPreview = !!currentQuery.trim() && pageState !== 'running' && pageState !== 'complete'
-  const canExecute = !!draftRunId && !!canonicalQuery && pageState !== 'running' && pageState !== 'complete'
+  const handleNewSearch = async () => {
+    if (!project) return
+    try {
+      const run = await createRun.mutateAsync({ review_type: project.review_type, sources: selectedSources })
+      lastSavedQuery.current = ''
+      setDraftRunId(run.id)
+      setActiveRunId(null)
+      clearEvents()
+      setPageState('building')
+    } catch (err) {
+      toast.error(`We couldn't start a new search: ${err instanceof Error ? err.message : 'unknown error'}`)
+    }
+  }
+
+  const handleEditAsText = () => {
+    if (canonicalQuery) setFreeText(canonicalQuery)
+    setMode('freetext')
+  }
 
   if (pageState === 'running' || pageState === 'complete') {
+    const estimates = Object.fromEntries(
+      (previewData?.sources ?? []).map((s) => [s.source, s.estimated_count]),
+    )
     return (
-      <div style={{ padding: '24px', maxWidth: '680px' }}>
+      <div className="max-w-3xl">
+        <PageHeader
+          title={pageState === 'complete' ? 'Search finished' : 'Search running'}
+          description="Each source is searched with the query you built. Duplicates are merged afterwards."
+        />
         <SearchProgress
-          events={events.filter((e): e is SearchProgressEvent =>
-            e.event === 'search_progress' || e.event === 'search_complete' || e.event === 'search_error'
+          events={events.filter(
+            (e): e is SearchProgressEvent =>
+              e.event === 'search_progress' ||
+              e.event === 'search_complete' ||
+              e.event === 'search_error' ||
+              e.event === 'search_source_error',
           )}
           startedAt={startedAt ?? new Date()}
           projectId={projectId}
+          run={searchRunsData?.find((r) => r.id === activeRunId)}
+          estimates={estimates}
           onComplete={() => setPageState('complete')}
+          onNewSearch={() => void handleNewSearch()}
         />
       </div>
     )
   }
 
+  const canExecute = !!draftRunId && !!canonicalQuery && !executeSearch.isPending
+  const estimateLabel = previewData ? ` · ≈ ${previewData.total_estimated.toLocaleString()} records` : ''
+
   return (
-    <div style={{ padding: '24px', maxWidth: '680px' }}>
-      {/* Mode toggle */}
-      <div
-        style={{
-          display: 'flex',
-          gap: 0,
-          border: '0.5px solid var(--color-border-tertiary)',
-          borderRadius: 'var(--border-radius-md)',
-          width: 'fit-content',
-          overflow: 'hidden',
-          marginBottom: '20px',
-        }}
-      >
-        {(['pico', 'freetext'] as Mode[]).map((m) => (
-          <button
-            key={m}
-            onClick={() => setMode(m)}
-            style={{
-              padding: '6px 14px',
-              fontSize: '13px',
-              cursor: 'pointer',
-              border: 'none',
-              background: mode === m ? 'var(--color-background-secondary)' : 'transparent',
-              color: mode === m ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
-              fontWeight: mode === m ? 500 : 400,
-            }}
-          >
-            {m === 'pico' ? 'PICO' : 'Free text'}
-          </button>
-        ))}
-      </div>
-
-      {/* Query input */}
-      {mode === 'pico' ? (
-        <PICOForm values={picoValues} onChange={setPicoValues} />
-      ) : (
-        <textarea
-          value={freeText}
-          onChange={(e) => setFreeText(e.target.value)}
-          placeholder='e.g. ("Crohn disease"[MeSH]) AND probiotic*[tiab]'
-          style={{
-            width: '100%',
-            fontSize: '13px',
-            fontFamily: 'var(--font-mono)',
-            resize: 'vertical',
-            minHeight: '80px',
-            marginBottom: '16px',
-            boxSizing: 'border-box',
-          }}
-        />
-      )}
-
-      <QueryPreview canonicalQuery={canonicalQuery} mode={mode} />
-
-      <FilterPanel filters={filters} onChange={setFilters} />
-      <SourceSelector selected={selectedSources} onChange={setSelectedSources} />
-
-      <SearchScopePreview
-        data={previewData ?? undefined}
-        isLoading={pageState === 'previewing'}
-        error={previewError}
-        lastPreviewedAt={lastPreviewedAt}
-        onPreviewAgain={handlePreview}
+    <div>
+      <PageHeader
+        title="Find articles"
+        description="Put each idea in its own block. Words inside a block are alternatives (OR); blocks are combined (AND)."
       />
 
-      {/* Action row */}
-      <div style={{ display: 'flex', gap: '10px', marginTop: '20px' }}>
-        <button
-          onClick={handlePreview}
-          disabled={!canPreview}
-          style={{
-            padding: '8px 16px',
-            fontSize: '13px',
-            border: '0.5px solid var(--color-border-secondary)',
-            borderRadius: 'var(--border-radius-md)',
-            background: 'transparent',
-            color: 'var(--color-text-primary)',
-            cursor: canPreview ? 'pointer' : 'not-allowed',
-            opacity: canPreview ? 1 : 0.5,
-          }}
-        >
-          {pageState === 'previewing' ? 'Previewing…' : hasRefinedQuery ? 'Preview scope' : 'Preview rough scope'}
-        </button>
-        <button
-          onClick={handleExecute}
-          disabled={!canExecute}
-          title={!canonicalQuery ? 'Enter a search query first' : undefined}
-          style={{
-            padding: '8px 16px',
-            fontSize: '13px',
-            border: 'none',
-            borderRadius: 'var(--border-radius-md)',
-            background: 'var(--color-text-primary)',
-            color: 'var(--color-background-primary)',
-            cursor: canExecute ? 'pointer' : 'not-allowed',
-            opacity: canExecute ? 1 : 0.5,
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-          }}
-        >
-          <Lock size={12} />
-          {executeSearch.isPending ? 'Starting…' : 'Run full search'}
-        </button>
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="flex min-w-0 flex-col gap-5">
+          <Tabs value={mode} onValueChange={(v) => setMode(v as Mode)}>
+            <div className="mb-4 flex flex-wrap items-center gap-2">
+              <TabsList className="h-auto flex-wrap">
+                <TabsTrigger value="pico" className="min-h-9">Build from PICO</TabsTrigger>
+                <TabsTrigger value="freetext" className="min-h-9">Write my own query</TabsTrigger>
+              </TabsList>
+              <Link
+                to={`/projects/${projectId}/upload`}
+                className="inline-flex min-h-9 items-center rounded-md px-3 text-sm font-medium text-primary underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                Upload results instead
+              </Link>
+            </div>
+
+            <TabsContent value="pico" className="mt-0">
+              <ConceptBlocks terms={terms} onChange={setTerms} />
+            </TabsContent>
+            <TabsContent value="freetext" className="mt-0">
+              <label htmlFor="own-query" className="mb-1 block text-[13px] text-text-2">
+                Your query, in PubMed syntax
+              </label>
+              <Textarea
+                id="own-query"
+                value={freeText}
+                onChange={(e) => setFreeText(e.target.value)}
+                placeholder='e.g. ("Crohn disease"[MeSH]) AND probiotic*[tiab]'
+                className="min-h-28 bg-surface font-mono text-sm"
+              />
+            </TabsContent>
+          </Tabs>
+
+          <QueryPreview
+            canonicalQuery={canonicalQuery}
+            mode={mode}
+            translations={previewData?.query_translations}
+            onEditAsText={handleEditAsText}
+          />
+        </div>
+
+        <aside className="flex flex-col gap-5" aria-label="Search settings">
+          <SourceSelector
+            selected={selectedSources}
+            onChange={setSelectedSources}
+            estimate={previewData ?? undefined}
+            estimating={previewMutation.isPending}
+          />
+          <SearchScopePreview
+            data={previewData ?? undefined}
+            isLoading={previewMutation.isPending}
+            error={previewError}
+            onRefresh={runPreview}
+            canRefresh={!!canonicalQuery}
+          />
+          <FilterPanel filters={filters} onChange={setFilters} />
+
+          <section aria-labelledby="run-heading" className="rounded-xl border border-line bg-surface p-4">
+            <h2 id="run-heading" className="mb-1 text-base font-semibold text-ink">
+              Run the search
+            </h2>
+            <p className="mb-3 text-[13px] text-text-2">
+              Running locks this search: the query, filters, sources and date are saved so your
+              PRISMA-S report can quote them. To change anything later, run a new search.
+            </p>
+            {executeSearch.isError && (
+              <div className="mb-3">
+                <Banner tone="error" title="The search didn't start">
+                  {runErrorMessage(executeSearch.error)}
+                </Banner>
+              </div>
+            )}
+            <Button className="min-h-11 w-full" onClick={handleExecute} disabled={!canExecute}>
+              <Lock aria-hidden="true" />
+              {executeSearch.isPending ? 'Starting…' : `Run search${estimateLabel}`}
+            </Button>
+            {!canonicalQuery && (
+              <p className="mt-2 text-xs text-text-2">Add at least one search term to run the search.</p>
+            )}
+            <Button
+              variant="outline"
+              className="mt-2 min-h-11 w-full"
+              onClick={handleSaveDraft}
+              disabled={!draftRunId || updateRun.isPending}
+            >
+              Save as draft
+            </Button>
+          </section>
+        </aside>
       </div>
-      {!hasRefinedQuery && canonicalQuery && (
-        <p style={{ fontSize: 11, color: 'var(--color-text-tertiary)', marginTop: 4 }}>
-          Based on your search terms — refine the query for a more accurate estimate
-        </p>
-      )}
     </div>
   )
 }

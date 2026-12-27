@@ -1,208 +1,77 @@
 import { useState } from 'react'
+import { RefreshCw } from 'lucide-react'
+import { Banner } from '@/components/common/Banner'
+import { Button } from '@/components/ui/button'
+import { SkeletonText } from '@/components/common/Skeleton'
 import type { SearchPreviewResponse } from '@/lib/types'
-import { formatCount } from '@/lib/utils'
+import { SOURCE_LABELS, type Source } from '@/lib/search'
 
 interface SearchScopePreviewProps {
   data: SearchPreviewResponse | undefined
   isLoading: boolean
   error: Error | null
-  lastPreviewedAt: Date | null
-  onPreviewAgain: () => void
+  onRefresh: () => void
+  canRefresh: boolean
 }
 
-function Skeleton() {
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-      {[1, 2, 3].map((i) => (
-        <div
-          key={i}
-          style={{
-            height: '18px',
-            borderRadius: '4px',
-            background: 'var(--color-border-tertiary)',
-            width: i === 3 ? '60%' : '100%',
-            animation: 'pulse 1.5s ease-in-out infinite',
-          }}
-        />
-      ))}
-      <style>{`@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }`}</style>
-    </div>
-  )
-}
+const SHOW_LIMIT = 3
 
-function timeAgo(date: Date): string {
-  const secs = Math.floor((Date.now() - date.getTime()) / 1000)
-  if (secs < 60) return 'just now'
-  const mins = Math.floor(secs / 60)
-  return `${mins} minute${mins !== 1 ? 's' : ''} ago`
-}
-
-const SOURCE_LABELS: Record<string, string> = {
-  pubmed: 'PubMed',
-  europepmc: 'Europe PMC',
-  semanticscholar: 'Semantic Scholar',
-}
-
-export function SearchScopePreview({
-  data,
-  isLoading,
-  error,
-  lastPreviewedAt,
-  onPreviewAgain,
-}: SearchScopePreviewProps) {
-  const [showAllTitles, setShowAllTitles] = useState(false)
-
-  if (!isLoading && !data && !error) return null
-
-  const panelStyle: React.CSSProperties = {
-    background: 'var(--color-background-secondary)',
-    border: '0.5px solid var(--color-border-tertiary)',
-    borderRadius: 'var(--border-radius-lg)',
-    padding: '14px',
-    marginBottom: '16px',
-  }
-
-  if (isLoading) {
-    return (
-      <div style={panelStyle}>
-        <p style={{ fontSize: '12px', fontWeight: 500, color: 'var(--color-text-secondary)', marginBottom: '10px' }}>
-          Estimated scope
-        </p>
-        <Skeleton />
-      </div>
-    )
-  }
-
-  if (error && !data) {
-    return (
-      <div style={{ ...panelStyle, border: '0.5px solid #D4880A' }}>
-        <p style={{ fontSize: '12px', color: '#8B5E00' }}>Preview failed: {error.message}</p>
-      </div>
-    )
-  }
-
-  if (!data) return null
-
-  const sampleSource = data.sources.find((s) => s.sample_titles.length > 0)
-  const sampleTitles = sampleSource?.sample_titles ?? []
-  const SHOW_LIMIT = 3
+/** Expected size of the search, plus a few sample titles so the user can sanity-check it. */
+export function SearchScopePreview({ data, isLoading, error, onRefresh, canRefresh }: SearchScopePreviewProps) {
+  const [showAll, setShowAll] = useState(false)
+  const sample = data?.sources.find((s) => s.sample_titles.length > 0)
+  const titles = sample?.sample_titles ?? []
 
   return (
-    <div style={panelStyle}>
-      <p style={{ fontSize: '12px', fontWeight: 500, color: 'var(--color-text-secondary)', marginBottom: '10px' }}>
-        Estimated scope
-      </p>
+    <section aria-labelledby="scope-heading" className="rounded-xl border border-line bg-surface p-4">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h2 id="scope-heading" className="text-base font-semibold text-ink">
+          Expected results
+        </h2>
+        <Button variant="ghost" size="sm" onClick={onRefresh} disabled={!canRefresh || isLoading}>
+          <RefreshCw className={isLoading ? 'animate-spin motion-reduce:animate-none' : ''} aria-hidden="true" />
+          {isLoading ? 'Estimating…' : 'Refresh estimate'}
+        </Button>
+      </div>
 
-      {data.sources.map((src) => (
-        <div key={src.source}>
-          {src.error ? (
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                padding: '4px 0',
-                fontSize: '13px',
-              }}
-            >
-              <span>{SOURCE_LABELS[src.source] ?? src.source}</span>
-              <span style={{ fontSize: '12px', color: '#8B5E00' }}>{src.error}</span>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', fontSize: '13px' }}>
-              <span style={{ color: 'var(--color-text-primary)' }}>
-                {SOURCE_LABELS[src.source] ?? src.source}
-              </span>
-              <span style={{ fontWeight: 500 }}>~{formatCount(src.estimated_count)}</span>
-            </div>
-          )}
+      {isLoading && !data ? (
+        <div role="status" aria-label="Estimating results">
+          <SkeletonText lines={3} />
         </div>
-      ))}
-
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          padding: '8px 0 0',
-          marginTop: '6px',
-          borderTop: '0.5px solid var(--color-border-tertiary)',
-          fontSize: '13px',
-          fontWeight: 500,
-        }}
-      >
-        <span>Total estimated</span>
-        <span>~{formatCount(data.total_estimated)}</span>
-      </div>
-
-      {sampleTitles.length > 0 && (
-        <div style={{ marginTop: '10px' }}>
-          <p
-            style={{
-              fontSize: '11px',
-              color: 'var(--color-text-secondary)',
-              marginBottom: '4px',
-            }}
-          >
-            Sample titles ({SOURCE_LABELS[sampleSource?.source ?? ''] ?? sampleSource?.source}):
+      ) : error && !data ? (
+        <Banner tone="warning" title="We couldn't estimate the results">
+          {error.message} You can still run the search; this only affects the preview.
+        </Banner>
+      ) : data ? (
+        <>
+          <p className="text-2xl font-bold tabular-nums text-ink">≈ {data.total_estimated.toLocaleString()}</p>
+          <p className="text-[13px] text-text-2">
+            records before duplicates. Repeats across sources are merged after the search, so you
+            will keep fewer.
           </p>
-          {(showAllTitles ? sampleTitles : sampleTitles.slice(0, SHOW_LIMIT)).map((title, i) => (
-            <p
-              key={i}
-              style={{
-                fontSize: '12px',
-                color: 'var(--color-text-secondary)',
-                padding: '2px 0',
-                margin: 0,
-              }}
-            >
-              &bull; {title}
-            </p>
-          ))}
-          {sampleTitles.length > SHOW_LIMIT && (
-            <button
-              onClick={() => setShowAllTitles((v) => !v)}
-              style={{
-                fontSize: '11px',
-                color: 'var(--color-text-secondary)',
-                background: 'none',
-                border: 'none',
-                cursor: 'pointer',
-                padding: '4px 0 0',
-              }}
-            >
-              {showAllTitles ? 'Show less' : `Show ${sampleTitles.length - SHOW_LIMIT} more`}
-            </button>
+          {titles.length > 0 && (
+            <div className="mt-3 border-t border-line pt-3">
+              <p className="mb-1 text-xs font-semibold text-text-2">
+                Sample titles ({SOURCE_LABELS[sample!.source as Source] ?? sample!.source})
+              </p>
+              <ul className="list-disc space-y-1 pl-5 text-[13px] text-text-2">
+                {(showAll ? titles : titles.slice(0, SHOW_LIMIT)).map((t) => (
+                  <li key={t}>{t}</li>
+                ))}
+              </ul>
+              {titles.length > SHOW_LIMIT && (
+                <Button variant="link" size="sm" className="px-0" onClick={() => setShowAll((v) => !v)}>
+                  {showAll ? 'Show fewer' : `Show ${titles.length - SHOW_LIMIT} more`}
+                </Button>
+              )}
+            </div>
           )}
-        </div>
+        </>
+      ) : (
+        <p className="text-[13px] text-text-2">
+          Add search terms and we will estimate how many records each source holds.
+        </p>
       )}
-
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginTop: '10px',
-          paddingTop: '8px',
-          borderTop: '0.5px solid var(--color-border-tertiary)',
-        }}
-      >
-        <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}>
-          {lastPreviewedAt ? `Last previewed: ${timeAgo(lastPreviewedAt)}` : ''}
-        </span>
-        <button
-          onClick={onPreviewAgain}
-          style={{
-            fontSize: '11px',
-            color: 'var(--color-text-secondary)',
-            background: 'none',
-            border: '0.5px solid var(--color-border-tertiary)',
-            borderRadius: 'var(--border-radius-md)',
-            padding: '2px 8px',
-            cursor: 'pointer',
-          }}
-        >
-          Preview again
-        </button>
-      </div>
-    </div>
+    </section>
   )
 }
