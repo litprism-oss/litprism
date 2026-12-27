@@ -23,11 +23,24 @@ const items = [
   art('c', 'exclude', 0.9, { human_override: true }),
   art('d', 'uncertain', 0.4),
   art('e', 'error', 0),
+  art('f', 'exclude', 0.8, { spotcheck: true, spotcheck_verdict: null }),
+  art('g', 'exclude', 0.8, { spotcheck: true, spotcheck_verdict: 'confirmed' }),
 ]
 
 describe('results helpers', () => {
   it('counts every tab', () => {
-    expect(countTabs(items)).toEqual({ review: 2, include: 1, exclude: 1, overridden: 1, error: 1 })
+    expect(countTabs(items)).toEqual({
+      review: 2,
+      include: 1,
+      exclude: 3,
+      overridden: 1,
+      error: 1,
+      spotcheck: 1, // only the sampled article not yet checked
+    })
+  })
+
+  it('lists only unchecked spot-check articles', () => {
+    expect(filterAndSort(items, 'spotcheck', '', 'title').map((a) => a.id)).toEqual(['f'])
   })
 
   it('sorts lowest confidence first', () => {

@@ -19,12 +19,14 @@ interface Props {
   /** Full-text stage: the reason form is open (Exclude was chosen). Owned by the page so the E key can open it. */
   excluding?: boolean
   onExcludingChange?: (open: boolean) => void
+  /** Spot-check mode: confirm the model's exclusion, or move the article to include. */
+  onSpotcheck?: (verdict: 'confirmed' | 'overturned', note: string) => void
   /** Phone only: go back to the list. */
   onBack?: () => void
 }
 
 /** The evidence for one article and the three decisions. */
-export function ResultDetail({ article, pending, onDecide, excluding = false, onExcludingChange, onBack }: Props) {
+export function ResultDetail({ article, pending, onDecide, excluding = false, onExcludingChange, onSpotcheck, onBack }: Props) {
   const result = article.screening_result
   const [note, setNote] = useState('')
   const [reason, setReason] = useState<ExclusionReason | ''>(result?.suggested_reason ?? '')
@@ -38,6 +40,17 @@ export function ResultDetail({ article, pending, onDecide, excluding = false, on
     onExcludingChange?.(false)
   }
   const failed = result.decision === 'error'
+
+  const spotButtons = onSpotcheck && (
+    <div className="grid grid-cols-2 gap-2">
+      <Button className="min-h-11" variant="outline" disabled={pending} onClick={() => { onSpotcheck('confirmed', note.trim()); setNote('') }} aria-keyshortcuts="E">
+        Confirm exclude
+      </Button>
+      <Button className="min-h-11" disabled={pending} onClick={() => { onSpotcheck('overturned', note.trim()); setNote('') }} aria-keyshortcuts="I">
+        Should be included
+      </Button>
+    </div>
+  )
 
   const buttons = (
     <div className="grid grid-cols-3 gap-2">
@@ -177,11 +190,16 @@ export function ResultDetail({ article, pending, onDecide, excluding = false, on
 
       {!failed && (
         <div className="sticky bottom-0 rounded-b-xl border-t border-line bg-surface p-3">
-          {fulltext && excluding ? null : buttons}
+          {spotButtons ?? (fulltext && excluding ? null : buttons)}
+          {onSpotcheck && (
+            <p className="mt-2 text-xs text-text-3">
+              Spot-check: <kbd>E</kbd> confirm the exclusion · <kbd>I</kbd> should be included.
+            </p>
+          )}
           <p className="mt-2 hidden text-xs text-text-3 md:block">
             Keyboard: <kbd>J</kbd>/<kbd>K</kbd> next or previous · <kbd>I</kbd> include · <kbd>E</kbd> exclude · <kbd>F</kbd> send to full text · <kbd>/</kbd> search
           </p>
-          <p className="mt-2 text-xs text-text-3">“Full text” keeps it as uncertain so you can read the full paper.</p>
+          {!onSpotcheck && <p className="mt-2 text-xs text-text-3">“Full text” keeps it as uncertain so you can read the full paper.</p>}
           <p className="mt-2 text-xs text-text-3" data-testid="audit-footer">
             {result.model_used}
             {result.prompt_version ? ` · prompt v${result.prompt_version}` : ''}

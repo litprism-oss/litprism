@@ -6,6 +6,8 @@ import { toast } from 'sonner'
 import { useCriteria, useStaleCount } from '@/hooks/useCriteria'
 import { useArticles } from '@/hooks/useArticles'
 import { useStartScreening } from '@/hooks/useScreening'
+import { useProject } from '@/hooks/useProjects'
+import { SPOTCHECK_OPTIONS, recommendedSpotcheck } from '@/lib/spotcheck'
 import { api } from '@/lib/api'
 import { Banner } from '@/components/common/Banner'
 import { Skeleton } from '@/components/common/Skeleton'
@@ -51,6 +53,10 @@ export function ScreeningSetupForm({ projectId }: { projectId: string }) {
   const { data: articlesPage } = useArticles(projectId, { page: 1, page_size: 50 })
   const startScreening = useStartScreening(projectId)
   const [preview, setPreview] = useState<ScreeningPreviewResult[] | null>(null)
+  const { data: project } = useProject(projectId)
+  const recommended = recommendedSpotcheck(project?.review_type)
+  const [chosen, setChosen] = useState<string | null>(null)
+  const spot = SPOTCHECK_OPTIONS.find((o) => o.key === (chosen ?? recommended)) ?? SPOTCHECK_OPTIONS[0]
 
   const previewMutation = useMutation({
     mutationFn: async () => {
@@ -125,6 +131,30 @@ export function ScreeningSetupForm({ projectId }: { projectId: string }) {
         </p>
 
         <div className="mt-5 border-t border-line pt-4">
+          <label htmlFor="spotcheck" className="font-semibold text-ink">
+            Human spot-check
+          </label>
+          <p className="mt-1 text-[13px] text-text-2">
+            With the model as one reviewer, you check a random sample of what it excluded. After
+            screening you confirm each one or move it to include, and the review reports how many were
+            wrong.
+          </p>
+          <select
+            id="spotcheck"
+            value={spot.key}
+            onChange={(e) => setChosen(e.target.value)}
+            className="mt-2 min-h-11 w-full rounded-lg border border-line-strong bg-surface px-2 text-sm text-ink sm:w-auto"
+          >
+            {SPOTCHECK_OPTIONS.map((o) => (
+              <option key={o.key} value={o.key}>
+                {o.label}
+                {o.key === recommended ? ' (recommended)' : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="mt-5 border-t border-line pt-4">
           <h3 className="font-semibold text-ink">Not sure the criteria work yet?</h3>
           <p className="mt-1 text-[13px] text-text-2">
             Try them on 5 random articles first. Nothing is saved.
@@ -181,7 +211,7 @@ export function ScreeningSetupForm({ projectId }: { projectId: string }) {
         <Button
           className="mt-4 min-h-11 w-full"
           disabled={startScreening.isPending || toScreen === 0}
-          onClick={() => startScreening.mutate({})}
+          onClick={() => startScreening.mutate({ spotcheck_rate: spot.rate, spotcheck_min: spot.min })}
         >
           {startScreening.isPending ? 'Starting…' : `Start screening ${toScreen.toLocaleString()}`}
         </Button>

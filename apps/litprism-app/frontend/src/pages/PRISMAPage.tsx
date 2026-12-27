@@ -9,6 +9,8 @@ import type { PRISMAFlowCounts } from '@/lib/types'
 import { usePrismaCounts } from '@/hooks/usePrisma'
 import { useFulltextStatus } from '@/hooks/useFulltext'
 import { useStaleCount } from '@/hooks/useCriteria'
+import { useSpotcheckSummary } from '@/hooks/useSpotcheck'
+import { pct } from '@/lib/spotcheck'
 import { PageHeader } from '@/components/common/PageHeader'
 import { Banner } from '@/components/common/Banner'
 import { Skeleton } from '@/components/common/Skeleton'
@@ -178,6 +180,7 @@ export function PRISMAPage() {
   const { data: counts, isLoading, error, refetch } = usePrismaCounts(projectId)
   const { data: fulltext } = useFulltextStatus(projectId)
   const { data: stale } = useStaleCount(projectId)
+  const { data: spot } = useSpotcheckSummary(projectId)
 
   async function downloadPrismaS() {
     try {
@@ -232,6 +235,24 @@ export function PRISMAPage() {
         </Banner>
       )}
 
+      {spot?.advice === 'expand_sample' && (
+        <div className="mb-4">
+          <Banner
+            tone="warning"
+            title="Check more of the model's excludes"
+            action={
+              <Button asChild size="sm" variant="outline">
+                <Link to={`${base}/screening/results?tab=exclude`}>Open excludes</Link>
+              </Button>
+            }
+          >
+            {pct(spot.estimated_miss_rate)} of the {formatCount(spot.checked)} spot-checked excludes were
+            wrong (95 % interval {pct(spot.ci_low)} to {pct(spot.ci_high)}). That is high enough to
+            suggest checking a larger sample.
+          </Banner>
+        </div>
+      )}
+
       {counts && (
         <div className="grid items-start gap-4 lg:grid-cols-[1fr_300px]">
           <Diagram counts={counts} />
@@ -256,6 +277,20 @@ export function PRISMAPage() {
                   <> ({formatCount(fulltext.unavailable)} need a PDF from you)</>
                 )}
               </Check>
+              {spot?.enabled && spot.sample_size > 0 && (
+                <Check ok={spot.checked >= spot.sample_size}>
+                  Spot-check of excludes done ({formatCount(spot.checked)} of {formatCount(spot.sample_size)})
+                  {spot.checked < spot.sample_size && (
+                    <>
+                      {' '}
+                      (<Link className="text-primary underline" to={`${base}/screening/results?tab=spotcheck`}>
+                        continue
+                      </Link>
+                      )
+                    </>
+                  )}
+                </Check>
+              )}
               <Check ok={stale ? stale.stale_results === 0 : undefined}>
                 No results out of date with your criteria
                 {stale && stale.stale_results > 0 && <> ({formatCount(stale.stale_results)} to re-screen)</>}
