@@ -540,6 +540,8 @@ PROJECT_ROUTES = [
     ("POST", "/search-runs/r1/execute"),
     ("GET", "/search-runs/r1/articles"),
     ("GET", "/articles"),
+    ("GET", "/articles/counts"),
+    ("GET", "/duplicates"),
     ("GET", "/enrichment/status"),
 ]
 
