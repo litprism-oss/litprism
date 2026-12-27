@@ -13,6 +13,7 @@ import { ExportPage } from '@/pages/ExportPage'
 import { LabelCheckPage } from '@/pages/LabelCheckPage'
 import { BenchmarksPage } from '@/pages/BenchmarksPage'
 import { PRISMAPage } from '@/pages/PRISMAPage'
+import { CalibratePage } from '@/pages/CalibratePage'
 import { ActivityPage } from '@/pages/ActivityPage'
 import { ArticleListPage } from '@/pages/ArticleListPage'
 import { FulltextPage } from '@/pages/FulltextPage'
@@ -46,6 +47,7 @@ export default function App() {
             <Route path="projects/:projectId/criteria/history" element={<CriteriaHistoryPage />} />
             <Route path="projects/:projectId/screening" element={<ScreeningPage />} />
             <Route path="projects/:projectId/screening/results" element={<ScreeningResultsPage />} />
+            <Route path="projects/:projectId/calibrate" element={<CalibratePage />} />
             <Route path="projects/:projectId/fulltext" element={<FulltextPage />} />
             <Route path="projects/:projectId/label-check" element={<LabelCheckPage />} />
             <Route path="projects/:projectId/export" element={<ExportPage />} />

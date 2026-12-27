@@ -16,6 +16,8 @@ const LABELS: Record<string, string> = {
   'fulltext.retrieved': 'Full text',
   'fulltext.status_changed': 'Full text',
   'export.downloaded': 'Export',
+  'calibration.started': 'Calibrate',
+  'calibration.completed': 'Calibrate',
 }
 
 export function ActivityKindBadge({ kind }: { kind: string }) {

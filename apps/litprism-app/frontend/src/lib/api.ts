@@ -34,6 +34,10 @@ import type {
   BenchmarkDatasetOut,
   BenchmarkRunOut,
   ActivityEventListOut,
+  CalibrationCall,
+  CalibrationItemOut,
+  CalibrationRoundDetail,
+  CalibrationRoundOut,
   ActivityFilter,
 } from '@/lib/types'
 import { getAccessToken } from '@/lib/supabase'
@@ -292,6 +296,22 @@ export const api = {
   export_: {
     download: (projectId: string, format: string) =>
       authFetch(`/projects/${projectId}/export/${format}`).then(r => r.blob()),
+  },
+  calibration: {
+    list: (projectId: string) =>
+      request<CalibrationRoundOut[]>(`/projects/${projectId}/calibration`),
+    get: (projectId: string, roundId: string) =>
+      request<CalibrationRoundDetail>(`/projects/${projectId}/calibration/${roundId}`),
+    start: (projectId: string, sampleSize = 10) =>
+      request<CalibrationRoundDetail>(`/projects/${projectId}/calibration`, {
+        method: 'POST',
+        body: JSON.stringify({ sample_size: sampleSize }),
+      }),
+    decide: (projectId: string, roundId: string, itemId: string, decision: CalibrationCall) =>
+      request<CalibrationItemOut>(`/projects/${projectId}/calibration/${roundId}/items/${itemId}`, {
+        method: 'POST',
+        body: JSON.stringify({ decision }),
+      }),
   },
   activity: {
     list: (

@@ -62,6 +62,19 @@ export function ScreeningPage() {
         <ScreeningProgress projectId={projectId} run={latest} events={screeningEvents} criteriaVersion={version} />
       ) : (
         <div className="space-y-4">
+          {!latest && (
+            <Banner
+              tone="info"
+              title="Try your criteria on a small sample first"
+              action={
+                <Button asChild size="sm" variant="outline">
+                  <Link to={`/projects/${projectId}/calibrate`}>Calibrate criteria</Link>
+                </Button>
+              }
+            >
+              Make your own call on 10 articles, then compare with the model before screening everything.
+            </Banner>
+          )}
           {latest && (
             <>
               <ScreeningProgress projectId={projectId} run={latest} events={screeningEvents} criteriaVersion={version} />

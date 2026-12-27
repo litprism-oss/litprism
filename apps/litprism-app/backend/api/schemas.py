@@ -3,7 +3,7 @@ from typing import Literal
 
 from constants import ALL_SOURCES
 from enums import ExclusionReason, ReviewType
-from pydantic import BaseModel, ConfigDict, computed_field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 # ---------------------------------------------------------------------------
 # Projects
@@ -531,3 +531,65 @@ class ActivityEventListOut(BaseModel):
     items: list[ActivityEventOut]
     # Pass as `before` to fetch the next (older) page; null when there is no more.
     next_before: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Calibration (Session 18.4)
+# ---------------------------------------------------------------------------
+
+
+class CalibrationStart(BaseModel):
+    sample_size: int = Field(default=10, ge=1, le=20)
+
+
+class CalibrationDecision(BaseModel):
+    decision: Literal["include", "exclude", "unsure"]
+
+
+class CalibrationItemOut(BaseModel):
+    """Model fields stay null until the user has decided this item."""
+
+    id: str
+    article_id: str
+    title: str
+    abstract: str | None = None
+    journal: str | None = None
+    user_decision: str | None = None
+    decided_at: datetime | None = None
+    model_decision: str | None = None
+    model_confidence: float | None = None
+    model_reasoning: str | None = None
+    criteria_hits: list[PreviewCriteriaHit] | None = None
+    agrees: bool | None = None
+
+
+class DisagreementCriterion(BaseModel):
+    criterion_id: str  # "I3" / "E1"
+    text: str
+    count: int
+
+
+class CalibrationSummary(BaseModel):
+    total: int
+    agreement: int
+    disagreements: int
+    kappa: float | None
+    kappa_band: str | None
+    disagreement_criteria: list[DisagreementCriterion]
+
+
+class CalibrationRoundOut(BaseModel):
+    id: str
+    project_id: str
+    criteria_id: str
+    criteria_version: int
+    created_at: datetime
+    sample_size: int
+    status: str
+    decided: int
+    kappa: float | None = None
+
+
+class CalibrationRoundDetail(CalibrationRoundOut):
+    items: list[CalibrationItemOut]
+    summary: CalibrationSummary | None = None

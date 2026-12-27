@@ -341,6 +341,52 @@ class ActivityEvent(Base):
     )
 
 
+class CalibrationRound(Base):
+    """A saved pilot: the user's calls on a small sample, compared with the model's."""
+
+    __tablename__ = "calibration_rounds"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    project_id: Mapped[str] = mapped_column(
+        String, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    criteria_id: Mapped[str] = mapped_column(String, ForeignKey("criteria.id"), nullable=False)
+    created_by: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    sample_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False, default="open")
+
+    items: Mapped[list["CalibrationItem"]] = relationship(
+        back_populates="round", cascade="all, delete-orphan", order_by="CalibrationItem.position"
+    )
+
+
+class CalibrationItem(Base):
+    __tablename__ = "calibration_items"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    round_id: Mapped[str] = mapped_column(
+        String, ForeignKey("calibration_rounds.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    article_id: Mapped[str] = mapped_column(
+        String, ForeignKey("articles.id", ondelete="CASCADE"), nullable=False
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    user_decision: Mapped[str | None] = mapped_column(String, nullable=True)
+    model_decision: Mapped[str] = mapped_column(String, nullable=False)
+    model_confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    model_reasoning: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    criteria_hits: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    round: Mapped["CalibrationRound"] = relationship(back_populates="items")
+    article: Mapped["Article"] = relationship()
+
+
 class ChatMessage(Base):
     __tablename__ = "chat_messages"
 

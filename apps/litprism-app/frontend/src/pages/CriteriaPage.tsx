@@ -115,6 +115,11 @@ export function CriteriaPage() {
                 <Link to={`${base}/criteria/history`}>Version history</Link>
               </Button>
             )}
+            {hasActive && (project?.article_count ?? 0) > 0 && (
+              <Button asChild variant="outline">
+                <Link to={`${base}/calibrate`}>Calibrate on 10 articles</Link>
+              </Button>
+            )}
             <Button onClick={handleSave} disabled={createCriteria.isPending || (hasActive && !dirty)} className="min-h-11">
               {createCriteria.isPending ? 'Saving…' : hasActive ? `Save as version ${nextVersion}` : 'Save criteria'}
             </Button>
