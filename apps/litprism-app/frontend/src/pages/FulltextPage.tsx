@@ -1,0 +1,69 @@
+import { Link, useParams } from 'react-router-dom'
+import { FileSearch } from 'lucide-react'
+import { useProject } from '@/hooks/useProjects'
+import { useScreeningResults } from '@/hooks/useScreeningResults'
+import { PageHeader } from '@/components/common/PageHeader'
+import { EmptyState } from '@/components/common/EmptyState'
+import { Skeleton } from '@/components/common/Skeleton'
+import { Button } from '@/components/ui/button'
+import { FulltextRetrievalPanel } from '@/components/fulltext/FulltextRetrievalPanel'
+
+/** Full text step. Temporary page around the existing retrieval UI; redesigned in 17.5. */
+export function FulltextPage() {
+  const { projectId = '' } = useParams()
+  const base = `/projects/${projectId}`
+  const { data: project, isLoading } = useProject(projectId)
+  const { data: uncertainData } = useScreeningResults(projectId, {
+    decision: 'uncertain',
+    page: 1,
+    page_size: 1,
+  })
+
+  const header = (
+    <PageHeader
+      title="Full text"
+      description="Get the full text of articles kept at abstract screening, then screen them against your criteria."
+    />
+  )
+
+  if (isLoading) {
+    return (
+      <div>
+        {header}
+        <Skeleton className="h-20" />
+      </div>
+    )
+  }
+
+  if (!project || project.screened_count === 0) {
+    return (
+      <div>
+        {header}
+        <EmptyState
+          icon={FileSearch}
+          title="Screen abstracts first"
+          description="Full texts are fetched for the articles kept at abstract screening: included or uncertain. Nothing has been screened yet."
+          actions={
+            <Button asChild>
+              <Link to={`${base}/screening`}>Go to screening</Link>
+            </Button>
+          }
+        />
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-4">
+      {header}
+      <FulltextRetrievalPanel projectId={projectId} uncertainCount={uncertainData?.total ?? 0} />
+      <p className="text-[13px] text-text-2">
+        Decisions from full-text screening appear in{' '}
+        <Link to={`${base}/screening/results`} className="font-medium text-primary hover:underline">
+          screening results
+        </Link>
+        .
+      </p>
+    </div>
+  )
+}

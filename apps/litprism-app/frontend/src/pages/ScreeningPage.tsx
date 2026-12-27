@@ -5,9 +5,19 @@ import { useCriteria } from '@/hooks/useCriteria'
 import { ScreeningSetupForm } from '@/components/screening/ScreeningSetupForm'
 import { ScreeningProgress } from '@/components/screening/ScreeningProgress'
 import { ScreeningCompleteSummary } from '@/components/screening/ScreeningCompleteSummary'
+import { ScreeningRunList } from '@/components/screening/ScreeningRunList'
 
 export function ScreeningPage() {
   const { projectId = '' } = useParams()
+  return (
+    <>
+      <ScreeningStage projectId={projectId} />
+      <ScreeningRunList projectId={projectId} />
+    </>
+  )
+}
+
+function ScreeningStage({ projectId }: { projectId: string }) {
   const { data: runs, isLoading } = useScreeningRuns(projectId)
   const { data: activeCriteria } = useCriteria(projectId)
   const { events } = useSearchProgress(projectId)

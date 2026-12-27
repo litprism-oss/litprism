@@ -10,7 +10,11 @@ export const GUIDE_CONTENT: Record<string, GuideEntry> = {
     sections: [
       {
         heading: 'Systematic review workflow',
-        body: 'LitPrism follows the PRISMA 2020 standard. Each step — Search, Screen, Export — maps to required reporting sections. Complete them in order for a fully auditable review.',
+        body: 'LitPrism follows the order of a systematic review: 1. Question & criteria, 2. Find articles, 3. Screen abstracts, 4. Full text, 5. Report. Each step maps to PRISMA 2020 reporting items. The sidebar shows where your review stands and the overview names the next step.',
+      },
+      {
+        heading: 'Why criteria come first',
+        body: 'The Cochrane Handbook and PRISMA ask you to fix the question and eligibility criteria before searching, so that what you look for is not shaped by what you find.',
       },
     ],
     links: [{ label: 'PRISMA 2020 checklist', url: 'https://prisma-statement.org' }],
@@ -28,7 +32,7 @@ export const GUIDE_CONTENT: Record<string, GuideEntry> = {
       },
       {
         heading: 'Next step',
-        body: 'Once you are satisfied with the article pool, set up your eligibility criteria before running screening.',
+        body: 'Once you are satisfied with the article pool, screen the abstracts against your criteria.',
       },
     ],
   },
@@ -66,8 +70,8 @@ export const GUIDE_CONTENT: Record<string, GuideEntry> = {
     title: 'Eligibility criteria',
     sections: [
       {
-        heading: 'Define before screening',
-        body: 'Set your inclusion and exclusion criteria before running screening. Every criterion you add will be assessed by the LLM for each abstract.',
+        heading: 'Step 1: define before searching',
+        body: 'Write your inclusion and exclusion criteria before you search, as the Cochrane Handbook and PRISMA recommend. Every criterion you add is checked by the model for each abstract.',
       },
       {
         heading: 'Versioning',
@@ -156,7 +160,7 @@ export const GUIDE_CONTENT: Record<string, GuideEntry> = {
       },
       {
         heading: 'Eligibility row',
-        body: 'The Eligibility phase will populate when full-text screening is available (Session 10). Until then, uncertain abstracts are shown as the current included estimate.',
+        body: 'The Eligibility row fills in once full-text screening has run. Until then, uncertain abstracts are shown as part of the current included estimate.',
       },
       {
         heading: 'For submission',

@@ -1,17 +1,22 @@
 import { useEffect } from 'react'
-import { Outlet, useLocation } from 'react-router-dom'
+import { Outlet, useLocation, useParams } from 'react-router-dom'
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { TopNav } from '@/components/layout/TopNav'
 import { ProjectSidebar } from '@/components/layout/ProjectSidebar'
 import { GuidancePanel } from '@/components/layout/GuidancePanel'
 import { MobileTabBar } from '@/components/layout/MobileTabBar'
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useUIStore } from '@/store/useUIStore'
+import { cn } from '@/lib/utils'
 
 export function AppLayout() {
   const { sidebarOpen, toggleSidebar, mobileNavOpen, setMobileNavOpen, setMobileGuideOpen } =
     useUIStore()
   const isMobile = useIsMobile()
   const { pathname } = useLocation()
+  const { projectId } = useParams<{ projectId: string }>()
+  const inProject = !!projectId && projectId !== 'new'
 
   // Close the slide-over panels whenever the user navigates.
   useEffect(() => {
@@ -19,46 +24,29 @@ export function AppLayout() {
     setMobileGuideOpen(false)
   }, [pathname, setMobileNavOpen, setMobileGuideOpen])
 
+  const content = (
+    <div className="mx-auto w-full max-w-[1200px]">
+      <Outlet />
+    </div>
+  )
+
   if (isMobile) {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh' }}>
+      <div className="flex h-dvh flex-col bg-page">
         <TopNav />
-        <main
-          style={{
-            flex: 1,
-            padding: 16,
-            overflowY: 'auto',
-            background: 'var(--color-background-tertiary)',
-          }}
-        >
-          <Outlet />
-        </main>
+        <main className="flex-1 overflow-y-auto px-4 py-5">{content}</main>
         <MobileTabBar />
 
-        {mobileNavOpen && (
-          <>
-            <div
-              onClick={() => setMobileNavOpen(false)}
-              style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.35)', zIndex: 40 }}
-            />
-            <div
-              role="dialog"
-              aria-label="Project navigation"
-              style={{
-                position: 'fixed',
-                top: 0,
-                bottom: 0,
-                left: 0,
-                width: 'min(300px, 85vw)',
-                background: 'var(--color-background-primary)',
-                zIndex: 41,
-                overflowY: 'auto',
-                paddingTop: 8,
-              }}
-            >
+        {inProject && (
+          <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
+            <SheetContent side="left" className="w-[min(300px,85vw)] p-0 pt-10">
+              <SheetTitle className="sr-only">Project navigation</SheetTitle>
+              <SheetDescription className="sr-only">
+                Workflow steps and tools for this review
+              </SheetDescription>
               <ProjectSidebar />
-            </div>
-          </>
+            </SheetContent>
+          </Sheet>
         )}
 
         <GuidancePanel />
@@ -67,61 +55,36 @@ export function AppLayout() {
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
+    <div className="flex h-screen flex-col bg-page">
       <TopNav />
-      <div style={{ display: 'flex', flex: 1, overflow: 'hidden', position: 'relative' }}>
+      <div className="relative flex min-h-0 flex-1">
+        {inProject && (
+          <aside
+            className={cn(
+              'flex shrink-0 flex-col border-r border-line bg-surface transition-[width] duration-200',
+              sidebarOpen ? 'w-[248px]' : 'w-14',
+            )}
+          >
+            <ProjectSidebar collapsed={!sidebarOpen} className="min-h-0 flex-1" />
+            <div className={cn('border-t border-line p-2', !sidebarOpen && 'flex justify-center')}>
+              <button
+                type="button"
+                onClick={toggleSidebar}
+                aria-label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+                aria-expanded={sidebarOpen}
+                className="inline-flex size-10 cursor-pointer items-center justify-center rounded-md text-text-2 outline-none hover:bg-muted hover:text-ink focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {sidebarOpen ? (
+                  <PanelLeftClose className="size-4" aria-hidden="true" />
+                ) : (
+                  <PanelLeftOpen className="size-4" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+          </aside>
+        )}
 
-        {/* Sidebar container — animates between 220px and 0 */}
-        <div
-          style={{
-            width: sidebarOpen ? 220 : 0,
-            overflow: 'hidden',
-            transition: 'width 0.2s ease',
-            flexShrink: 0,
-          }}
-        >
-          <ProjectSidebar />
-        </div>
-
-        {/* Toggle button — pinned to the right edge of the sidebar */}
-        <button
-          onClick={toggleSidebar}
-          aria-label={sidebarOpen ? 'Close sidebar' : 'Open sidebar'}
-          style={{
-            position: 'absolute',
-            left: sidebarOpen ? 220 : 0,
-            top: 24,
-            zIndex: 10,
-            width: 20,
-            height: 40,
-            background: 'var(--color-background-primary)',
-            border: '0.5px solid var(--color-border-tertiary)',
-            borderLeft: sidebarOpen ? 'none' : undefined,
-            borderRadius: '0 4px 4px 0',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: 'var(--color-text-tertiary)',
-            fontSize: 12,
-            transition: 'left 0.2s ease',
-            padding: 0,
-          }}
-        >
-          {sidebarOpen ? '‹' : '›'}
-        </button>
-
-        {/* Main content */}
-        <main
-          style={{
-            flex: 1,
-            padding: 24,
-            overflowY: 'auto',
-            background: 'var(--color-background-tertiary)',
-          }}
-        >
-          <Outlet />
-        </main>
+        <main className="min-w-0 flex-1 overflow-y-auto px-9 py-7">{content}</main>
 
         <GuidancePanel />
       </div>

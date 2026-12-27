@@ -5,6 +5,16 @@ export type ReviewType =
   | 'literature'
   | 'state_of_art'
 
+/** `GET /me`. No credits field yet: Session 16.3 adds it, and the credits chip with it. */
+export interface MeOut {
+  id: string
+  email: string | null
+  display_name: string | null
+  avatar_url: string | null
+  is_anonymous: boolean
+  is_admin: boolean
+}
+
 export interface ProjectOut {
   id: string
   name: string

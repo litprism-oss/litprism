@@ -84,3 +84,5 @@ jobs:
         run: npm ci
       - name: Type-check and build (tsc -b && vite build)
         run: npm run build
+      - name: Unit tests (vitest)
+        run: npm test

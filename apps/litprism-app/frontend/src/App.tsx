@@ -14,6 +14,8 @@ import { LabelCheckPage } from '@/pages/LabelCheckPage'
 import { BenchmarksPage } from '@/pages/BenchmarksPage'
 import { PRISMAPage } from '@/pages/PRISMAPage'
 import { ArticleListPage } from '@/pages/ArticleListPage'
+import { FulltextPage } from '@/pages/FulltextPage'
+import { CriteriaHistoryPage } from '@/pages/CriteriaHistoryPage'
 import { Toaster } from '@/components/ui/sonner'
 import { AuthGate } from '@/components/auth/AuthGate'
 
@@ -40,8 +42,10 @@ export default function App() {
             <Route path="projects/:projectId/search" element={<SearchPage />} />
             <Route path="projects/:projectId/upload" element={<UploadPage />} />
             <Route path="projects/:projectId/criteria" element={<CriteriaPage />} />
+            <Route path="projects/:projectId/criteria/history" element={<CriteriaHistoryPage />} />
             <Route path="projects/:projectId/screening" element={<ScreeningPage />} />
             <Route path="projects/:projectId/screening/results" element={<ScreeningResultsPage />} />
+            <Route path="projects/:projectId/fulltext" element={<FulltextPage />} />
             <Route path="projects/:projectId/label-check" element={<LabelCheckPage />} />
             <Route path="projects/:projectId/export" element={<ExportPage />} />
             <Route path="projects/:projectId/prisma" element={<PRISMAPage />} />
