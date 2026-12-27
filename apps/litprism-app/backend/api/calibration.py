@@ -7,7 +7,6 @@ from db.models import Criteria as DBCriteria
 from dependencies import CurrentUser, get_owned_project, require_member
 from fastapi import APIRouter, Depends, HTTPException, status
 from litprism.screen.criteria import Criteria
-from litprism.screen.models import ReviewType as ScreenReviewType
 from litprism.screen.screener import Screener
 from services import activity
 from services.calibration import (
@@ -30,12 +29,15 @@ from api.schemas import (
     DisagreementCriterion,
     PreviewCriteriaHit,
 )
+from api.screening import to_screen_review_type
 
 router = APIRouter(
     prefix="/projects", tags=["calibration"], dependencies=[Depends(get_owned_project)]
 )
 
 DB = Annotated[AsyncSession, Depends(get_db)]
+
+MODEL_ERROR = "error"  # model_decision of an item the model could not assess
 
 
 def _item_out(item: CalibrationItem) -> CalibrationItemOut:
@@ -53,7 +55,8 @@ def _item_out(item: CalibrationItem) -> CalibrationItemOut:
         out.model_confidence = item.model_confidence
         out.model_reasoning = item.model_reasoning
         out.criteria_hits = [PreviewCriteriaHit(**h) for h in item.criteria_hits]
-        out.agrees = is_include(item.user_decision) == is_include(item.model_decision)
+        if item.model_decision != MODEL_ERROR:
+            out.agrees = is_include(item.user_decision) == is_include(item.model_decision)
     return out
 
 
@@ -61,7 +64,7 @@ def _pairs(items: list[CalibrationItem]) -> list[tuple[bool, bool]]:
     return [
         (is_include(i.user_decision), is_include(i.model_decision))
         for i in items
-        if i.user_decision is not None
+        if i.user_decision is not None and i.model_decision != MODEL_ERROR
     ]
 
 
@@ -102,6 +105,7 @@ def _summary(rnd: CalibrationRound, criteria: DBCriteria) -> CalibrationSummary:
         i.criteria_hits
         for i in rnd.items
         if i.user_decision is not None
+        and i.model_decision != MODEL_ERROR
         and is_include(i.user_decision) != is_include(i.model_decision)
     ]
     crit = disagreement_criteria(disagreeing, list(criteria.inclusion), list(criteria.exclusion))
@@ -109,6 +113,7 @@ def _summary(rnd: CalibrationRound, criteria: DBCriteria) -> CalibrationSummary:
         total=len(pairs),
         agreement=agree,
         disagreements=len(pairs) - agree,
+        errors=sum(1 for i in rnd.items if i.model_decision == MODEL_ERROR),
         kappa=None if kappa is None else round(kappa, 3),
         kappa_band=kappa_band(kappa),
         disagreement_criteria=[
@@ -178,7 +183,7 @@ async def start_calibration(
         )
 
     screen_criteria = Criteria(
-        review_type=ScreenReviewType(project.review_type),
+        review_type=to_screen_review_type(project.review_type),
         inclusion=list(criteria.inclusion),
         exclusion=list(criteria.exclusion),
     )
@@ -204,7 +209,8 @@ async def start_calibration(
                 round_id=rnd.id,
                 article_id=art.id,
                 position=pos,
-                model_decision=r.decision if r else "uncertain",
+                # A failed model call is not a decision: store "error", never "uncertain".
+                model_decision=r.decision if r else MODEL_ERROR,
                 model_confidence=r.confidence if r else 0.0,
                 model_reasoning=r.reasoning if r else failed.get(art.id, "Model unavailable"),
                 criteria_hits=[

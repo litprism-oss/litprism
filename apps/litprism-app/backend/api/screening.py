@@ -58,7 +58,7 @@ async def screening_preview(
 
     # 2. Build screen-package Criteria
     criteria = Criteria(
-        review_type=ScreenReviewType(project.review_type),
+        review_type=to_screen_review_type(project.review_type),
         inclusion=body.criteria.inclusion,
         exclusion=body.criteria.exclusion,
     )
@@ -113,6 +113,11 @@ async def screening_preview(
 # ---------------------------------------------------------------------------
 # Screening run routes
 # ---------------------------------------------------------------------------
+
+
+def to_screen_review_type(review_type: str) -> ScreenReviewType:
+    """The one place a project's review type becomes the screen package's `ReviewType`."""
+    return ScreenReviewType(review_type)
 
 
 def _spotcheck_settings(review_type: str, body: ScreeningRunCreate) -> tuple[float, int]:

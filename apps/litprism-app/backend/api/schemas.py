@@ -622,6 +622,7 @@ class CalibrationSummary(BaseModel):
     total: int
     agreement: int
     disagreements: int
+    errors: int = 0  # items the model could not assess; left out of agreement and kappa
     kappa: float | None
     kappa_band: str | None
     disagreement_criteria: list[DisagreementCriterion]

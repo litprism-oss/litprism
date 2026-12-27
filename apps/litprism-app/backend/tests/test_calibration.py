@@ -173,3 +173,56 @@ async def test_stranger_gets_404_and_guest_403(client, other_client, guest_clien
         "id"
     ]
     assert (await guest_client.post(f"/projects/{gp}/calibration", json={})).status_code == 403
+
+
+async def test_failed_model_calls_are_errors_and_left_out_of_kappa(
+    client, project_id, criteria_id, articles
+):
+    from types import SimpleNamespace
+
+    async def _batch(arts, criteria, stage="abstract"):
+        ok = [_result(a.id, "include") for a in arts[3:]]
+        bad = [SimpleNamespace(article_id=a.id, cause="timeout") for a in arts[:3]]
+        return ok, bad
+
+    screener = AsyncMock()
+    screener.ascreen_batch = _batch
+    with patch("api.calibration.Screener") as m:
+        m.from_env.return_value = screener
+        body = (
+            await client.post(f"/projects/{project_id}/calibration", json={"sample_size": 10})
+        ).json()
+
+    assert len(body["items"]) == 10
+    for n, it in enumerate(body["items"]):
+        # 7 successful items: user includes 5 and excludes 2; the 3 errors get "include".
+        decision = "exclude" if n in (3, 4) else "include"
+        r = await client.post(
+            f"/projects/{project_id}/calibration/{body['id']}/items/{it['id']}",
+            json={"decision": decision},
+        )
+        assert r.status_code == 200
+        out = r.json()
+        if n < 3:
+            assert out["model_decision"] == "error"
+            assert out["agrees"] is None
+
+    detail = (await client.get(f"/projects/{project_id}/calibration/{body['id']}")).json()
+    s = detail["summary"]
+    assert (s["total"], s["errors"], s["agreement"], s["disagreements"]) == (7, 3, 5, 2)
+    expected = cohens_kappa([(True, True)] * 5 + [(False, True)] * 2)
+    assert s["kappa"] == pytest.approx(round(expected, 3))
+    assert detail["kappa"] == pytest.approx(expected)
+
+
+def test_error_is_not_include_like():
+    from services.calibration import INCLUDE_LIKE
+
+    assert "error" not in INCLUDE_LIKE
+
+
+def test_review_type_import_only_in_screening_api():
+    from pathlib import Path
+
+    src = (Path(__file__).parent.parent / "api" / "calibration.py").read_text()
+    assert "litprism.screen.models" not in src

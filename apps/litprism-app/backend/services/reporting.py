@@ -49,7 +49,7 @@ async def _kappa(project_id: str, db: AsyncSession) -> tuple[float | None, int |
     pairs = [
         (is_include(i.user_decision), is_include(i.model_decision))
         for i in rnd.items
-        if i.user_decision is not None
+        if i.user_decision is not None and i.model_decision != "error"
     ]
     return cohens_kappa(pairs), len(pairs)
 
