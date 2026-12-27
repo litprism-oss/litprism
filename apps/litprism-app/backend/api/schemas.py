@@ -406,6 +406,10 @@ class HumanOverrideRequest(BaseModel):
     decision: Literal["include", "exclude", "uncertain"]
     note: str | None = None
     exclusion_reason: ExclusionReason | None = None
+    # Which result to change. Optional so old clients keep working: with neither set, the
+    # abstract result is used when one exists. A reason is only required for a fulltext row.
+    result_id: str | None = None
+    stage: Literal["abstract", "fulltext"] | None = None
 
 
 class SpotcheckVerdictRequest(BaseModel):

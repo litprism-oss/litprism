@@ -670,20 +670,24 @@ async def override_screening_decision(
     db: DB,
     user: CurrentUser,
 ) -> ScreeningResultOut:
-    """Apply a human override to the latest screening result for an article."""
+    """Apply a human override to one screening result of an article (see HumanOverrideRequest)."""
     project = await db.get(Project, project_id)
     if project is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
 
-    sr = (
-        await db.scalars(
-            select(ScreeningResult)
-            .where(ScreeningResult.project_id == project_id)
-            .where(ScreeningResult.article_id == article_id)
-            .order_by(ScreeningResult.screened_at.desc())
-            .limit(1)
-        )
-    ).first()
+    stmt = (
+        select(ScreeningResult)
+        .where(ScreeningResult.project_id == project_id)
+        .where(ScreeningResult.article_id == article_id)
+    )
+    if body.result_id is not None:
+        stmt = stmt.where(ScreeningResult.id == body.result_id)
+    elif body.stage is not None:
+        stmt = stmt.where(ScreeningResult.stage == body.stage)
+    else:
+        # Old clients: the abstract result when there is one, else the newest result.
+        stmt = stmt.order_by((ScreeningResult.stage == "abstract").desc())
+    sr = (await db.scalars(stmt.order_by(ScreeningResult.screened_at.desc()).limit(1))).first()
 
     if sr is None:
         raise HTTPException(
