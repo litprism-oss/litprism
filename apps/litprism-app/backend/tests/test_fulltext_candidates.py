@@ -157,3 +157,15 @@ async def test_results_list_can_filter_to_fulltext_candidates(client, db, projec
     }
     everything = await client.get(f"/projects/{project_id}/screening/results")
     assert everything.json()["total"] == 5
+
+
+async def test_fulltext_status_counts_only_candidates(client, db, project_id, criteria_id):
+    names = await _seed(db, project_id, criteria_id)
+    for a in names.values():
+        a.fulltext_status = None
+    names["include"].fulltext_status = "retrieved"
+    await db.commit()
+
+    s = (await client.get(f"/projects/{project_id}/fulltext/status")).json()
+
+    assert (s["total"], s["retrieved"], s["not_attempted"]) == (3, 1, 2)

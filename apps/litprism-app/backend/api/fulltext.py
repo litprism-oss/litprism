@@ -55,8 +55,9 @@ async def get_fulltext_status(
     project_id: str,
     db: DB,
 ) -> FulltextStatusOut:
-    """Returns full-text retrieval progress counts for a project."""
-    result = await db.execute(select(Article).where(Article.project_id == project_id))
+    """Retrieval progress counts for the full-text candidates (abstract include or uncertain)."""
+    candidates = fulltext_candidates_stmt(project_id, await active_criteria_id(project_id, db))
+    result = await db.execute(candidates)
     articles = result.scalars().all()
 
     return FulltextStatusOut(
