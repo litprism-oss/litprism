@@ -53,6 +53,7 @@ async def _with_stats(db: AsyncSession, projects: list[Project]) -> list[Project
     )
     screened: dict[str, int] = {}
     included: dict[str, int] = {}
+    uncertain: dict[str, int] = {}
     for project_id, decision, n in (
         await db.execute(
             select(ranked.c.project_id, ranked.c.d, func.count())
@@ -63,11 +64,14 @@ async def _with_stats(db: AsyncSession, projects: list[Project]) -> list[Project
         screened[project_id] = screened.get(project_id, 0) + n
         if decision == "include":
             included[project_id] = n
+        elif decision == "uncertain":
+            uncertain[project_id] = n
 
     for item in out:
         item.article_count = articles.get(item.id, 0)
         item.screened_count = screened.get(item.id, 0)
         item.included_count = included.get(item.id, 0)
+        item.uncertain_count = uncertain.get(item.id, 0)
         item.has_criteria = item.id in with_criteria
     return out
 

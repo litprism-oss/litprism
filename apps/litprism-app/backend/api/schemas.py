@@ -35,6 +35,7 @@ class ProjectOut(BaseModel):
     article_count: int = 0
     screened_count: int = 0
     included_count: int = 0
+    uncertain_count: int = 0
     has_criteria: bool = False
     model_config = ConfigDict(from_attributes=True)
 
