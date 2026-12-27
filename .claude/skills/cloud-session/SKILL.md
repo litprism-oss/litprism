@@ -80,7 +80,9 @@ with a fresh context. A merge into `feat/ui-redesign` starts the next run at onc
 trigger); a schedule every 3 h is the fallback.
 
 **1. Sync.** `git fetch origin && git checkout feat/ui-redesign && git pull`, then read
-`docs/STATUS.md`. Only rows 17.2–18.6 are in scope (17.5 may become 17.5a/17.5b).
+`docs/STATUS.md`. In scope: rows 17.2–18.6 (17.5 may become 17.5a/17.5b) and any `fix/…` rows below them.
+A `⏳` row comes before **Finish** even when the PR into `dev` is open: the fix lands on
+`feat/ui-redesign` and that PR updates by itself.
 
 **2. Pick the work** (first rule that matches):
 - A row is `🚧` but its PR into `feat/ui-redesign` is already merged
@@ -118,7 +120,8 @@ the PR, don't work around it.
 - Still red → `gh pr ready <n> --undo` (draft), set the row to
   `⚠️ Blocked (PR #<n>): <one line why>`, commit and push. Stop.
 
-**Finish** (every row ✅ Built). If an open PR from `feat/ui-redesign` into `dev` exists, stop.
+**Finish** (every row ✅ Built). If an open PR from `feat/ui-redesign` into `dev` exists, stop
+(a fix spec may tell you to update its description first).
 Otherwise open it: `gh pr create --base dev --head feat/ui-redesign`, title
 `UI redesign + review features (Sessions 17.2–18.6)`. Body:
 1. One line per session, linking its PR.
