@@ -58,7 +58,7 @@ The frontend works but is hard to evolve and hard to follow:
 
 Define these in `src/index.css` (Session 17.1) as Tailwind v4 `@theme` tokens **and** map them to
 the shadcn variable names so `src/components/ui/*` pick them up. Dark mode: provide `.dark`
-values (stone-900 surfaces, indigo-400 accent); a toggle is optional, tokens are required.
+values (stone-900 surfaces, indigo-400 primary); a toggle is optional, tokens are required.
 
 | Role | Light value | Notes |
 |---|---|---|
@@ -70,13 +70,17 @@ values (stone-900 surfaces, indigo-400 accent); a toggle is optional, tokens are
 | surface | `#ffffff` | cards, sidebar, header |
 | background | `#fafaf9` | page |
 | muted | `#f5f5f4` | chips, tracks |
-| accent / primary | `#4338ca` | indigo-700; hover `#3730a3` |
-| accent soft | `#eef2ff` / `#e0e7ff` | selected nav item, include badge bg |
+| primary (the indigo) | `#4338ca` | indigo-700; hover `#3730a3` (`accent-hover`). Classes: `bg-primary`, `text-primary`, `ring-ring` |
+| accent soft | `#eef2ff` / `#e0e7ff` | selected nav item, include badge bg. Classes: `bg-accent-soft`, `bg-accent-soft-2` |
 | include | bg `#e0e7ff`, fg `#3730a3` | |
 | exclude | bg `#f5f5f4`, fg `#44403c` | |
 | uncertain / warning | bg `#fef3c7`, fg `#92400e`, bar `#f59e0b` | |
 | error / destructive | bg `#fee2e2`, fg `#991b1b`, border `#fecaca` | |
 | radius | 8 px controls, 10 px banners, 12 px cards | |
+
+**Naming (as built in 17.1):** "the indigo" is `primary`. In shadcn, `accent` means the *pale*
+indigo hover and selected background (`bg-accent` = `#eef2ff`), not the indigo. Use `bg-primary`
+for indigo buttons and fills, and never `bg-accent`.
 
 Decision colours differ in lightness, not only hue (colour-blind safe). Never use red/green as
 the only signal.
