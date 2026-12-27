@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { ProgressEvent } from '@/hooks/useSearchProgress'
 import type { ScreeningRunOut } from '@/lib/types'
@@ -118,30 +118,21 @@ export function ScreeningProgress({ projectId, run, events }: Props) {
   const isRunning = run.status === 'running'
   const isCompleted = run.status === 'completed'
 
-  // Detect stuck: no progress for > 2 minutes while running
-  const lastProgressRef = useRef<{ count: number; at: number }>({ count: processed, at: Date.now() })
-  const [isStuck, setIsStuck] = useState(false)
+  // Detect stuck: no progress for 2 minutes while running. The timer restarts on every
+  // progress change, when a different run is shown and when a paused run resumes.
+  const progressKey = `${run.id}:${processed}`
+  const [stuckKey, setStuckKey] = useState<string | null>(null)
 
   useEffect(() => {
-    if (processed !== lastProgressRef.current.count) {
-      lastProgressRef.current = { count: processed, at: Date.now() }
-      setIsStuck(false)
+    if (!isRunning) return
+    const timer = setTimeout(() => setStuckKey(progressKey), 120_000)
+    return () => {
+      clearTimeout(timer)
+      setStuckKey(null)
     }
-  }, [processed])
+  }, [isRunning, progressKey])
 
-  useEffect(() => {
-    if (!isRunning) { setIsStuck(false); return }
-    // Restart the clock when a different run is shown or a paused run resumes.
-    lastProgressRef.current = { count: processed, at: Date.now() }
-    setIsStuck(false)
-    const interval = setInterval(() => {
-      const stale = Date.now() - lastProgressRef.current.at > 120_000
-      setIsStuck(stale)
-    }, 10_000)
-    return () => clearInterval(interval)
-    // processed is read only to seed the reset above; progress changes are handled separately.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isRunning, run.id])
+  const isStuck = isRunning && stuckKey === progressKey
 
   const criteriaVersion = criteriaHistory?.find((c) => c.id === run.criteria_id)?.version
   const completedSearchRun = searchRuns?.find((r) => r.status === 'completed')

@@ -71,18 +71,17 @@ export function SearchPage() {
   const previewMutation = useSearchPreview(projectId)
   const { events, clearEvents } = useSearchProgress(projectId)
 
-  // Find or create draft run on load
-  useEffect(() => {
-    if (!searchRunsData || !project || hasInitialized.current) return
-    hasInitialized.current = true
-
+  // Restore the form from an existing draft, once. Done during render, as React recommends
+  // for state that follows other data.
+  const [restored, setRestored] = useState(false)
+  if (!restored && searchRunsData && project) {
+    setRestored(true)
     const draft = searchRunsData.find((r) => r.status === 'draft')
     if (draft) {
       setDraftRunId(draft.id)
       if (draft.query_natural) {
         setMode('freetext')
         setFreeText(draft.query_natural)
-        lastSavedQuery.current = draft.query_natural
       }
       if (draft.filters) {
         setFilters(draft.filters as SearchFilters)
@@ -90,6 +89,17 @@ export function SearchPage() {
       if (draft.sources?.length) {
         setSelectedSources(draft.sources as Source[])
       }
+    }
+  }
+
+  // Remember what the draft holds, or create a draft if there is none
+  useEffect(() => {
+    if (!searchRunsData || !project || hasInitialized.current) return
+    hasInitialized.current = true
+
+    const draft = searchRunsData.find((r) => r.status === 'draft')
+    if (draft) {
+      if (draft.query_natural) lastSavedQuery.current = draft.query_natural
     } else {
       createRun.mutateAsync({ review_type: project.review_type, sources: selectedSources }).then((newRun) => {
         setDraftRunId(newRun.id)
