@@ -1,4 +1,9 @@
-import type { FulltextStatusOut, ProjectOut, ScreeningRunOut } from '@/lib/types'
+import type {
+  FulltextScreeningEligibilityOut,
+  FulltextStatusOut,
+  ProjectOut,
+  ScreeningRunOut,
+} from '@/lib/types'
 
 /**
  * Where a review stands, step by step, in the order systematic reviews are run:
@@ -23,7 +28,8 @@ export interface WorkflowInput {
   project: Pick<
     ProjectOut,
     'id' | 'article_count' | 'screened_count' | 'included_count' | 'has_criteria'
-  >
+  > &
+    Partial<Pick<ProjectOut, 'uncertain_count'>>
   /** The active criteria version, if any. */
   criteria?: { version: number; inclusion: string[]; exclusion: string[] } | null
   /** True while a search run is executing (status `locked`). */
@@ -33,6 +39,11 @@ export interface WorkflowInput {
     'stage' | 'status' | 'total_articles' | 'screened_count' | 'included_count' | 'created_at'
   >[]
   fulltext?: FulltextStatusOut | null
+  /**
+   * Articles that go to full text (abstract include or uncertain, active criteria) and how many
+   * are assessed. This, not `included_count`, drives the Full text step.
+   */
+  fulltextEligibility?: Pick<FulltextScreeningEligibilityOut, 'candidates_total' | 'assessed'> | null
   /** Kappa of the latest finished calibration round, if any. */
   calibration?: { kappa: number | null } | null
 }
@@ -72,8 +83,13 @@ export function reviewFacts(input: WorkflowInput) {
   const includedAtAbstract = lastAbstract?.included_count ?? project.included_count
 
   const lastFulltext = activeFulltext ?? latest(fulltextRuns)
-  const fulltextTotal = lastFulltext?.total_articles || includedAtAbstract
-  const fulltextAssessed = lastFulltext?.screened_count ?? 0
+  // Before the eligibility counts load (or on the dashboard, which loads none), estimate from
+  // the project's own counts: every include and uncertain article goes to full text.
+  const fulltextCandidates =
+    input.fulltextEligibility?.candidates_total ??
+    (abstractComplete ? project.included_count + (project.uncertain_count ?? 0) : 0)
+  const fulltextTotal = fulltextCandidates
+  const fulltextAssessed = input.fulltextEligibility?.assessed ?? lastFulltext?.screened_count ?? 0
   const fulltextComplete =
     !!lastFulltext &&
     lastFulltext.status === 'completed' &&
@@ -87,6 +103,7 @@ export function reviewFacts(input: WorkflowInput) {
     activeFulltext,
     abstractComplete,
     includedAtAbstract,
+    fulltextCandidates,
     fulltextTotal,
     fulltextAssessed,
     fulltextComplete,
@@ -141,11 +158,11 @@ export function workflowSteps(input: WorkflowInput): StepState[] {
   const ftRun = f.activeFulltext
   const fulltext = {
     // Nothing reached full text: the step has no work once abstract screening is finished.
-    done: f.abstractComplete && (f.includedAtAbstract === 0 || f.fulltextComplete),
+    done: f.abstractComplete && (f.fulltextCandidates === 0 || f.fulltextComplete),
     progress: ftRun ? pct(ftRun.screened_count, ftRun.total_articles) : undefined,
     detail:
-      f.includedAtAbstract > 0
-        ? `${n(f.fulltextAssessed)} of ${n(f.fulltextTotal)} assessed`
+      f.fulltextCandidates > 0
+        ? `${n(f.fulltextAssessed)} of ${n(f.fulltextCandidates)} assessed`
         : f.abstractComplete
           ? 'No articles to assess'
           : 'After abstract screening',

@@ -4,7 +4,13 @@ import type { ArticleWithResult, ExclusionReason, ScreeningDecision } from '@/li
 
 export function useScreeningResults(
   projectId: string,
-  params?: { run_id?: string; decision?: ScreeningDecision; page?: number; page_size?: number },
+  params?: {
+    run_id?: string
+    decision?: ScreeningDecision
+    fulltext_candidate?: boolean
+    page?: number
+    page_size?: number
+  },
   options?: { refetchInterval?: number | false },
 ) {
   return useQuery({

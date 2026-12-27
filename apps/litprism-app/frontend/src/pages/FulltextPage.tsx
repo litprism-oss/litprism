@@ -1,8 +1,7 @@
 import { Link, useParams } from 'react-router-dom'
 import { FileSearch } from 'lucide-react'
 import { useProject } from '@/hooks/useProjects'
-import { useScreeningResults } from '@/hooks/useScreeningResults'
-import { useFulltextStatus } from '@/hooks/useFulltext'
+import { useFulltextEligibility, useFulltextStatus } from '@/hooks/useFulltext'
 import { Banner } from '@/components/common/Banner'
 import { StatCard } from '@/components/common/StatCard'
 import { PageHeader } from '@/components/common/PageHeader'
@@ -17,11 +16,7 @@ export function FulltextPage() {
   const { projectId = '' } = useParams()
   const base = `/projects/${projectId}`
   const { data: project, isLoading } = useProject(projectId)
-  const { data: uncertainData } = useScreeningResults(projectId, {
-    decision: 'uncertain',
-    page: 1,
-    page_size: 1,
-  })
+  const { data: eligibility } = useFulltextEligibility(projectId)
 
   const { data: status } = useFulltextStatus(projectId)
   const needYou = status ? status.unavailable + status.error : undefined
@@ -30,7 +25,7 @@ export function FulltextPage() {
   const header = (
     <PageHeader
       title="Full text"
-      description="Get the full text of articles kept at abstract screening, then screen them against your criteria."
+      description="Get the full text of every article that passed abstract screening (included or uncertain), then screen them against your criteria."
     />
   )
 
@@ -65,7 +60,7 @@ export function FulltextPage() {
     <div className="space-y-4">
       {header}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-        <StatCard label="Sought" value={status?.total} hint="Articles kept at abstract screening" />
+        <StatCard label="Sought" value={status?.total} hint="Included or uncertain at abstract" />
         <StatCard label="Retrieved" value={status?.retrieved} tone="include" hint="Open-access full text found" />
         <StatCard
           label="Need you"
@@ -81,15 +76,14 @@ export function FulltextPage() {
       )}
       {needYou !== undefined && needYou > 0 && (
         <Banner tone="info" title={`${needYou.toLocaleString()} articles need a PDF from you`}>
-          Some full texts are behind a paywall or could not be found. They stay in the review as
-          uncertain: read them through your library and decide on the{' '}
+          Some full texts are behind a paywall or could not be found. They stay in the review: read them through your library and decide on the{' '}
           <Link to={`${base}/screening/results`} className="font-medium underline">
             results page
           </Link>
           .
         </Banner>
       )}
-      <FulltextRetrievalPanel projectId={projectId} uncertainCount={uncertainData?.total ?? 0} />
+      <FulltextRetrievalPanel projectId={projectId} candidateCount={eligibility?.candidates_total ?? 0} />
       <NeedsPdfTable projectId={projectId} />
       <p className="text-[13px] text-text-2">
         Decisions from full-text screening appear in{' '}

@@ -284,6 +284,8 @@ export const api = {
         run_id?: string
         decision?: ScreeningDecision
         spotcheck?: 'pending' | 'done'
+        /** Only articles that go to full text (abstract include or uncertain). */
+        fulltext_candidate?: boolean
         page?: number
         page_size?: number
       },
@@ -292,6 +294,7 @@ export const api = {
       if (params?.spotcheck) qs.set('spotcheck', params.spotcheck)
       if (params?.run_id) qs.set('run_id', params.run_id)
       if (params?.decision) qs.set('decision', params.decision)
+      if (params?.fulltext_candidate) qs.set('fulltext_candidate', 'true')
       if (params?.page) qs.set('page', String(params.page))
       if (params?.page_size) qs.set('page_size', String(params.page_size))
       return request<ArticleWithResultListOut>(

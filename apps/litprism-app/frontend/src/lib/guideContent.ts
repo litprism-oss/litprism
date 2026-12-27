@@ -96,11 +96,11 @@ export const GUIDE_CONTENT: Record<string, GuideEntry> = {
       },
       {
         heading: 'Uncertain articles',
-        body: 'Articles marked uncertain are not excluded — they proceed to full-text review. This is the correct trade-off for a systematic review: better to retrieve one extra article than to miss a relevant one.',
+        body: 'Articles marked uncertain are not excluded. Like every included article, they proceed to full-text review. This is the correct trade-off for a systematic review: better to retrieve one extra article than to miss a relevant one.',
       },
       {
         heading: 'Full-text screening',
-        body: 'Uncertain articles from abstract screening proceed to full-text review. LitPrism retrieves full text automatically where available (PMC, Unpaywall) and runs the same LLM screening logic against the complete article.',
+        body: 'Every article that passes abstract screening, included or uncertain, proceeds to full-text review. LitPrism retrieves full text automatically where available (PMC, Unpaywall) and runs the same LLM screening logic against the complete article.',
       },
     ],
   },
@@ -160,7 +160,7 @@ export const GUIDE_CONTENT: Record<string, GuideEntry> = {
       },
       {
         heading: 'Eligibility row',
-        body: 'The Eligibility row fills in once full-text screening has run. Until then, uncertain abstracts are shown as part of the current included estimate.',
+        body: 'The Eligibility row fills in once full-text screening has run. Every article that passed abstract screening (included or uncertain) is sought at full text. Studies included counts only the articles you or the model included at full text.',
       },
       {
         heading: 'For submission',

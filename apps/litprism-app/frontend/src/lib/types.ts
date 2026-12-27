@@ -323,6 +323,7 @@ export interface PRISMAFlowCounts {
   fulltext_assessed: number | null
   fulltext_excluded: number | null
   studies_included: number
+  abstract_passed_no_fulltext: number
   reports_sought: number
   reports_not_retrieved: number
   fulltext_excluded_by_reason: Record<string, number>
@@ -415,9 +416,10 @@ export interface FulltextStatusOut {
 
 export interface FulltextScreeningEligibilityOut {
   eligible: number
-  uncertain_total: number
+  candidates_total: number
   retrieved: number
   unavailable: number
+  assessed: number
 }
 
 export interface LabelCheckOut {

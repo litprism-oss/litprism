@@ -9,7 +9,7 @@ type View = 'need' | 'not_retrievable'
 /** Articles whose full text could not be fetched: mark them not retrievable, or undo that. */
 export function NeedsPdfTable({ projectId }: { projectId: string }) {
   const [view, setView] = useState<View>('need')
-  const { data } = useScreeningResults(projectId, { decision: 'uncertain', page: 1, page_size: 200 })
+  const { data } = useScreeningResults(projectId, { fulltext_candidate: true, page: 1, page_size: 200 })
   const setStatus = useSetFulltextStatus(projectId)
 
   const articles = data?.items ?? []

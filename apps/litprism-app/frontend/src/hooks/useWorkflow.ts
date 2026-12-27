@@ -2,7 +2,7 @@ import { useProject } from '@/hooks/useProjects'
 import { useCriteria } from '@/hooks/useCriteria'
 import { useSearchRuns } from '@/hooks/useSearchRuns'
 import { useScreeningRuns } from '@/hooks/useScreening'
-import { useFulltextStatus } from '@/hooks/useFulltext'
+import { useFulltextEligibility, useFulltextStatus } from '@/hooks/useFulltext'
 import { useCalibrationRounds } from '@/hooks/useCalibration'
 import { latestCompleteRound } from '@/lib/calibration'
 import { workflowSteps, type StepState, type WorkflowInput } from '@/lib/workflow'
@@ -17,9 +17,13 @@ export function useWorkflow(projectId: string): {
   const { data: criteria } = useCriteria(projectId)
   const { data: searchRuns } = useSearchRuns(projectId)
   const { data: screeningRuns } = useScreeningRuns(projectId)
-  // Full-text counts only matter once something was included at the abstract stage.
   const { data: rounds } = useCalibrationRounds(projectId)
-  const { data: fulltext } = useFulltextStatus(projectId, (project?.included_count ?? 0) > 0)
+  // Full text covers every article that passed abstract screening (include and uncertain), so
+  // load its counts as soon as abstract screening has any result, not only when something
+  // was included.
+  const hasResults = (project?.screened_count ?? 0) > 0
+  const { data: fulltext } = useFulltextStatus(projectId, hasResults)
+  const { data: fulltextEligibility } = useFulltextEligibility(projectId, hasResults)
 
   if (!project) return { steps: undefined, input: undefined, isLoading }
 
@@ -29,6 +33,7 @@ export function useWorkflow(projectId: string): {
     searching: searchRuns?.some((r) => r.status === 'locked') ?? false,
     screeningRuns: screeningRuns ?? [],
     fulltext: fulltext ?? null,
+    fulltextEligibility: fulltextEligibility ?? null,
     calibration: latestCompleteRound(rounds) ?? null,
   }
   return { steps: workflowSteps(input), input, isLoading }
