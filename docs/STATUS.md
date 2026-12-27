@@ -57,7 +57,7 @@ The canonical product spec is `docs/litprism-spec-v7.md` (local only).
 | 17.4 — Find pages | — | Search builder, search progress, upload check, articles | ✅ Built (PR #96) |
 | 17.5a — Criteria + screening + results | — | Criteria editor + versions diff, screening setup/progress, results with keyboard review | ✅ Built (PR #97) |
 | 17.5b — Full text + report pages | — | Full text, PRISMA, export, labels, all states, legacy CSS removed | ✅ Built (PR #98) |
-| 18.1 — Audit trail | — | activity_events, prompt version, overridden_by, Activity page, audit CSV | 🚧 Building (started 2026-12-27 10:04Z) |
+| 18.1 — Audit trail | — | activity_events, prompt version, overridden_by, Activity page, audit CSV | ✅ Built (PR #99) |
 | 18.2 — Full-text reasons | — | Required exclusion reason, not-retrievable, PRISMA reasons | ⏳ |
 | 18.3 — Upload source details | — | Database, platform, date searched, string for PRISMA-S | ⏳ |
 | 18.4 — Calibrate | — | Saved pilot sample, user's call first, kappa | ⏳ |
