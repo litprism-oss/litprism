@@ -20,6 +20,8 @@ DECISION_OVERRIDDEN = "decision.overridden"
 FULLTEXT_RETRIEVED = "fulltext.retrieved"
 FULLTEXT_STATUS_CHANGED = "fulltext.status_changed"
 EXPORT_DOWNLOADED = "export.downloaded"
+CALIBRATION_STARTED = "calibration.started"
+CALIBRATION_COMPLETED = "calibration.completed"
 
 # Filter chips on the Activity page → the kinds each one covers.
 KIND_GROUPS: dict[str, tuple[str, ...]] = {
@@ -37,6 +39,8 @@ KIND_GROUPS: dict[str, tuple[str, ...]] = {
         SCREENING_FAILED,
         FULLTEXT_RETRIEVED,
         FULLTEXT_STATUS_CHANGED,
+        CALIBRATION_STARTED,
+        CALIBRATION_COMPLETED,
     ),
 }
 

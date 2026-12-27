@@ -533,6 +533,10 @@ PROJECT_ROUTES = [
     ("GET", "/export/prisma-s"),
     ("GET", "/export/audit-log"),
     ("GET", "/activity"),
+    ("POST", "/calibration"),
+    ("GET", "/calibration"),
+    ("GET", "/calibration/r1"),
+    ("POST", "/calibration/r1/items/i1"),
     ("POST", "/fulltext/retrieve"),
     ("GET", "/fulltext/status"),
     ("PATCH", "/fulltext/a1"),
@@ -584,7 +588,12 @@ def test_project_routes_list_is_complete():
         if not isinstance(route, APIRoute) or "{project_id}" not in route.path:
             continue
         tail = route.path.split("{project_id}", 1)[1]
-        tail = tail.replace("{run_id}", "r1").replace("{article_id}", "a1")
+        tail = (
+            tail.replace("{run_id}", "r1")
+            .replace("{round_id}", "r1")
+            .replace("{item_id}", "i1")
+            .replace("{article_id}", "a1")
+        )
         tail = tail.replace("{version}", "1").replace("{fmt}", "csv")
         for method in route.methods:
             if tail:  # "/projects/{project_id}" itself is covered by its own tests
@@ -603,6 +612,8 @@ MEMBER_ONLY_ROUTES = [
     ("POST", "/screening/runs/r1/retry-failed"),
     ("POST", "/screening/fulltext-run"),
     ("POST", "/fulltext/retrieve"),
+    ("POST", "/calibration"),
+    ("POST", "/calibration/r1/items/i1"),
 ]
 
 
