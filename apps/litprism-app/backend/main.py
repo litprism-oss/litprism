@@ -3,6 +3,7 @@ import contextlib
 import logging
 from contextlib import asynccontextmanager
 
+from api.activity import router as activity_router
 from api.benchmarks import router as benchmarks_router
 from api.chat import router as chat_router
 from api.criteria import router as criteria_router
@@ -59,5 +60,6 @@ app.include_router(screening_router)
 app.include_router(upload_router)
 app.include_router(export_router)
 app.include_router(fulltext_router)
+app.include_router(activity_router)
 app.include_router(chat_router)
 app.include_router(benchmarks_router)

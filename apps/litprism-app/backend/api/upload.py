@@ -3,7 +3,7 @@ from typing import Annotated
 
 from db.engine import get_db
 from db.models import Article, DeduplicationLog, Project, UploadArticle, UploadRecord
-from dependencies import get_owned_project
+from dependencies import CurrentUser, get_owned_project
 from fastapi import (  # noqa: F401 (Depends used via Annotated)
     APIRouter,
     Depends,
@@ -13,6 +13,7 @@ from fastapi import (  # noqa: F401 (Depends used via Annotated)
     Response,
     UploadFile,
 )
+from services import activity
 from services.dedup import deduplicate
 from services.parsers.bibtex import parse as parse_bib
 from services.parsers.csv_xlsx import parse as parse_csv
@@ -65,6 +66,7 @@ async def upload_references(
     project_id: str,
     file: UploadFile,
     db: DB,
+    user: CurrentUser,
     response: Response,
     dry_run: bool = Query(False),
     source_label: str | None = Form(None),
@@ -221,6 +223,21 @@ async def upload_references(
             [{"upload_record_id": upload_id, "article_id": aid} for aid in all_article_ids],
         )
 
+    await activity.record(
+        db,
+        project_id,
+        activity.UPLOAD_IMPORTED,
+        f"Imported {len(new_article_ids)} new articles from {filename} "
+        f"({len(dedup_result.duplicate_article_ids)} duplicates skipped).",
+        user_id=user.id,
+        detail={
+            "upload_id": upload_id,
+            "filename": filename,
+            "records": len(parsed),
+            "new": len(new_article_ids),
+            "source_label": source_label,
+        },
+    )
     await db.commit()
 
     # Collect IDs needing enrichment:

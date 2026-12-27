@@ -531,3 +531,70 @@ async def _to_prisma_s(project_id: str, db: AsyncSession) -> bytes:
 
     ai_use = await load_ai_use(project_id, db)
     return generate_prisma_s_docx(project, source_queries, upload_records, prisma_counts, ai_use)
+
+
+_AUDIT_COLUMNS = [
+    "article_id",
+    "title",
+    "stage",
+    "decision",
+    "confidence",
+    "model",
+    "prompt_version",
+    "criteria_version",
+    "human_decision",
+    "overridden_by",
+    "human_note",
+    "screened_at",
+    "overridden_at",
+]
+
+
+def _csv_safe(value: object) -> object:
+    """Stop spreadsheets from running user text that starts with =, +, - or @ as a formula."""
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@"):
+        return "'" + value
+    return value
+
+
+async def build_audit_log_csv(project_id: str, db: AsyncSession) -> bytes:
+    """One row per screening result (all stages and criteria versions), oldest first."""
+    from db.models import Article, Criteria, ScreeningResult, User
+
+    rows = (
+        await db.execute(
+            select(ScreeningResult, Article.title, Criteria.version, User)
+            .join(Article, Article.id == ScreeningResult.article_id)
+            .join(Criteria, Criteria.id == ScreeningResult.criteria_id)
+            .outerjoin(User, User.id == ScreeningResult.overridden_by)
+            .where(ScreeningResult.project_id == project_id)
+            .order_by(ScreeningResult.screened_at, ScreeningResult.id)
+        )
+    ).all()
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(_AUDIT_COLUMNS)
+    for sr, title, version, user in rows:
+        who = (user.display_name or user.email or user.id) if user else ""
+        writer.writerow(
+            [
+                _csv_safe(v)
+                for v in (
+                    sr.article_id,
+                    title or "",
+                    sr.stage,
+                    sr.decision,
+                    sr.confidence,
+                    sr.model_used,
+                    sr.prompt_version or "",
+                    version,
+                    sr.human_decision or "",
+                    who,
+                    sr.human_note or "",
+                    sr.screened_at.isoformat() if sr.screened_at else "",
+                    sr.overridden_at.isoformat() if sr.overridden_at else "",
+                )
+            ]
+        )
+    return buf.getvalue().encode("utf-8")

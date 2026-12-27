@@ -2,8 +2,9 @@ from typing import Annotated
 
 from db.engine import get_db
 from db.models import Article
-from dependencies import get_owned_project, require_member
+from dependencies import CurrentUser, get_owned_project, require_member
 from fastapi import APIRouter, Depends
+from services import activity
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tasks.fulltext import retrieve_fulltext_task
@@ -19,6 +20,7 @@ DB = Annotated[AsyncSession, Depends(get_db)]
 async def trigger_fulltext_retrieval(
     project_id: str,
     db: DB,
+    user: CurrentUser,
 ) -> dict:
     """Trigger background full-text retrieval for all articles not yet attempted."""
     result = await db.execute(
@@ -33,6 +35,15 @@ async def trigger_fulltext_retrieval(
     if count == 0:
         return {"queued": 0, "message": "No articles need full text retrieval"}
 
+    await activity.record(
+        db,
+        project_id,
+        activity.FULLTEXT_RETRIEVED,
+        f"Started full-text retrieval for {count} articles.",
+        user_id=user.id,
+        detail={"queued": count},
+    )
+    await db.commit()
     retrieve_fulltext_task.delay(project_id)
     return {"queued": count, "message": f"Retrieval queued for {count} articles"}
 

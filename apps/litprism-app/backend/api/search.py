@@ -16,7 +16,7 @@ from db.models import (
     UploadArticle,
     UploadRecord,
 )
-from dependencies import get_owned_project, get_ws_manager
+from dependencies import CurrentUser, get_owned_project, get_ws_manager
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -28,6 +28,7 @@ from fastapi import (
     status,
 )
 from litprism.pubmed.parser import parse_xml
+from services import activity
 from services.auth import AuthError, authenticate_token, owns_project
 from services.pipeline import run_search
 from services.query_translator import QueryTranslator
@@ -413,6 +414,7 @@ async def execute_search_run(
     background_tasks: BackgroundTasks,
     db: DB,
     ws_manager: WS,
+    user: CurrentUser,
 ) -> SearchRun:
     run = await _get_run_or_404(run_id, project_id, db)
     if run.status != "draft":
@@ -423,6 +425,14 @@ async def execute_search_run(
 
     run.status = "locked"
     run.locked_at = datetime.now(UTC)
+    await activity.record(
+        db,
+        project_id,
+        activity.SEARCH_LOCKED,
+        "Locked the search and started running it.",
+        user_id=user.id,
+        detail={"run_id": run_id, "sources": run.sources},
+    )
     await db.flush()
     await db.commit()
 

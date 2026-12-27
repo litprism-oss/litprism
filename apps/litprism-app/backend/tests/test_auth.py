@@ -530,6 +530,8 @@ PROJECT_ROUTES = [
     ("GET", "/prisma-counts"),
     ("GET", "/export/csv"),
     ("GET", "/export/prisma-s"),
+    ("GET", "/export/audit-log"),
+    ("GET", "/activity"),
     ("POST", "/fulltext/retrieve"),
     ("GET", "/fulltext/status"),
     ("POST", "/search-runs/preview"),

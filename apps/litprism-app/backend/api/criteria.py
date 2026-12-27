@@ -3,8 +3,9 @@ from typing import Annotated
 
 from db.engine import get_db
 from db.models import Article, Criteria, Project, ScreeningResult
-from dependencies import get_owned_project
+from dependencies import CurrentUser, get_owned_project
 from fastapi import APIRouter, Depends, HTTPException, status
+from services import activity
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,8 +32,31 @@ async def _get_active_criteria(project_id: str, db: AsyncSession) -> Criteria | 
     return result.scalar_one_or_none()
 
 
+def _diff(label: str, old: list[str], new: list[str]) -> list[str]:
+    parts = []
+    changed = [f"{label}{i + 1}" for i in range(min(len(old), len(new))) if old[i] != new[i]]
+    parts += [f"{c} changed" for c in changed]
+    parts += [f"{label}{i + 1} added" for i in range(len(old), len(new))]
+    parts += [f"{label}{i + 1} removed" for i in range(len(new), len(old))]
+    return parts
+
+
+def _change_summary(previous: Criteria | None, body: CriteriaCreate) -> str:
+    """e.g. " (I3 changed, E3 added)"; empty for a first version or an identical save."""
+    if previous is None:
+        return ""
+    parts = _diff("I", previous.inclusion, body.inclusion) + _diff(
+        "E", previous.exclusion, body.exclusion
+    )
+    if previous.uncertain_threshold != body.uncertain_threshold:
+        parts.append("threshold changed")
+    return f" ({', '.join(parts)})" if parts else ""
+
+
 @router.post("/criteria", response_model=CriteriaOut, status_code=status.HTTP_201_CREATED)
-async def create_criteria(project_id: str, body: CriteriaCreate, db: DB) -> Criteria:
+async def create_criteria(
+    project_id: str, body: CriteriaCreate, db: DB, user: CurrentUser
+) -> Criteria:
     await _get_project_or_404(project_id, db)
 
     now = datetime.now(UTC)
@@ -59,6 +83,14 @@ async def create_criteria(project_id: str, body: CriteriaCreate, db: DB) -> Crit
         superseded_at=None,
     )
     db.add(criteria)
+    await activity.record(
+        db,
+        project_id,
+        activity.CRITERIA_SAVED,
+        f"Saved criteria version {new_version}{_change_summary(active, body)}.",
+        user_id=user.id,
+        detail={"version": new_version},
+    )
     await db.commit()
     await db.refresh(criteria)
     return criteria

@@ -28,6 +28,10 @@ _CONSERVATISM: dict[ReviewType, str] = {
     ),
 }
 
+# Bump whenever _PROMPT_TEMPLATE changes: stored on every screening result so a review can say
+# which prompt produced each decision (tests/test_prompt_version.py enforces this).
+PROMPT_VERSION = "1"
+
 _PROMPT_TEMPLATE = """\
 You are screening research articles for a {review_type} systematic review.
 Your task is to assess each criterion against the title and abstract only.

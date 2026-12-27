@@ -77,6 +77,7 @@ async def _dispatch_unscreened(screening_run_id: str) -> None:
             run.status = "completed"
             run.completed_at = datetime.now(UTC)
             await db.commit()
+            await _record_finished(db, run)
             await _publish_complete(db, run)
             return
 
@@ -117,6 +118,7 @@ async def _run_chunk(screening_run_id: str, article_ids: list[str]) -> None:
     from db.models import Article, Criteria, Project, ScreeningResult, ScreeningRun
     from litprism.screen.criteria import Criteria as ScreenCriteria
     from litprism.screen.models import ReviewType as ScreenReviewType
+    from litprism.screen.prompts import PROMPT_VERSION
     from litprism.screen.screener import Screener
     from services.screening import write_tombstone
     from sqlalchemy import select
@@ -192,6 +194,7 @@ async def _run_chunk(screening_run_id: str, article_ids: list[str]) -> None:
                     model_used=model_used,
                     llm_provider=screener._config.provider,  # type: ignore[union-attr]
                     screened_at=now,
+                    prompt_version=PROMPT_VERSION,
                 )
             )
             decisions.append((article.id, "uncertain", 0.0))
@@ -212,6 +215,7 @@ async def _run_chunk(screening_run_id: str, article_ids: list[str]) -> None:
                     model_used=result.model_used,
                     llm_provider=result.llm_provider,
                     screened_at=now,
+                    prompt_version=PROMPT_VERSION,
                 )
             )
             decisions.append((result.article_id, result.decision, result.confidence))
@@ -243,6 +247,7 @@ async def _run_chunk(screening_run_id: str, article_ids: list[str]) -> None:
                     model_used="content-filter",
                     llm_provider=screener._config.provider,  # type: ignore[union-attr]
                     screened_at=now,
+                    prompt_version=PROMPT_VERSION,
                 )
             )
             decisions.append((error.article_id, "uncertain", 0.0))
@@ -307,6 +312,37 @@ def _publish_progress(
     )
 
 
+async def _record_finished(db: AsyncSession, run) -> None:
+    """Write the run's completed (or failed) event to the activity log. Never raises."""
+    run_id = run.id
+    try:
+        from db.models import ScreeningRun
+        from services import activity
+
+        await db.refresh(run)
+        run = await db.get(ScreeningRun, run_id)
+        total = run.screened_count or 0
+        errors = run.error_count or 0
+        stage = "full-text" if run.stage == "fulltext" else "title and abstract"
+        if total and errors >= total:
+            kind = activity.SCREENING_FAILED
+            summary = f"{stage.capitalize()} screening failed: all {total} articles errored."
+        else:
+            kind = activity.SCREENING_COMPLETED
+            summary = f"Finished {stage} screening of {total} articles"
+            summary += f" ({errors} could not be screened)." if errors else "."
+        await activity.record(
+            db,
+            run.project_id,
+            kind,
+            summary,
+            detail={"run_id": run.id, "stage": run.stage, "screened": total, "errors": errors},
+        )
+        await db.commit()
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not record completion of run %s", run_id, exc_info=True)
+
+
 async def _publish_complete(db: AsyncSession, run) -> None:
     """Announce a finished run with its decision counts. Never fails the task: the run is
     already marked completed, and a retry would only repeat the work."""
@@ -360,6 +396,7 @@ async def _maybe_complete_run(
         run.status = "completed"
         run.completed_at = datetime.now(UTC)
         await db.commit()
+        await _record_finished(db, run)
         await _publish_complete(db, run)
 
 
