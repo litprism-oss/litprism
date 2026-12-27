@@ -2,7 +2,7 @@ from datetime import date, datetime
 from typing import Literal
 
 from constants import ALL_SOURCES
-from enums import ReviewType
+from enums import ExclusionReason, ReviewType
 from pydantic import BaseModel, ConfigDict, computed_field, field_validator
 
 # ---------------------------------------------------------------------------
@@ -367,6 +367,8 @@ class ScreeningResultOut(BaseModel):
     human_note: str | None
     prompt_version: str | None = None
     criteria_version: int | None = None
+    exclusion_reason: str | None = None
+    suggested_reason: str | None = None  # model-side hint; never stored as the human's choice
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -384,6 +386,7 @@ class ArticleWithResultListOut(BaseModel):
 class HumanOverrideRequest(BaseModel):
     decision: Literal["include", "exclude", "uncertain"]
     note: str | None = None
+    exclusion_reason: ExclusionReason | None = None
 
 
 class RetryFailedOut(BaseModel):
@@ -428,6 +431,7 @@ class FulltextStatusOut(BaseModel):
     unavailable: int
     error: int
     not_attempted: int
+    not_retrievable: int = 0
 
 
 class FulltextScreeningEligibilityOut(BaseModel):
@@ -452,6 +456,13 @@ class PRISMAFlowCountsOut(BaseModel):
     fulltext_assessed: int | None  # None until any full-text result exists
     fulltext_excluded: int | None
     studies_included: int  # abstract includes + full-text includes
+    reports_sought: int = 0  # articles sent to full-text review (uncertain at abstract stage)
+    reports_not_retrieved: int = 0  # of those, marked not retrievable
+    fulltext_excluded_by_reason: dict[str, int] = {}
+
+
+class FulltextStatusPatch(BaseModel):
+    status: Literal["not_retrievable", "pending"]
 
 
 class LabelCheckOut(BaseModel):

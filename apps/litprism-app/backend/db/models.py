@@ -286,6 +286,7 @@ class ScreeningResult(Base):
     overridden_by: Mapped[str | None] = mapped_column(
         String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+    exclusion_reason: Mapped[str | None] = mapped_column(String, nullable=True)
 
     article: Mapped["Article"] = relationship(back_populates="screening_results")
     project: Mapped["Project"] = relationship(back_populates="screening_results")

@@ -17,6 +17,7 @@ SCREENING_COMPLETED = "screening.completed"
 SCREENING_FAILED = "screening.failed"
 DECISION_OVERRIDDEN = "decision.overridden"
 FULLTEXT_RETRIEVED = "fulltext.retrieved"
+FULLTEXT_STATUS_CHANGED = "fulltext.status_changed"
 EXPORT_DOWNLOADED = "export.downloaded"
 
 # Filter chips on the Activity page → the kinds each one covers.
@@ -33,6 +34,7 @@ KIND_GROUPS: dict[str, tuple[str, ...]] = {
         SCREENING_COMPLETED,
         SCREENING_FAILED,
         FULLTEXT_RETRIEVED,
+        FULLTEXT_STATUS_CHANGED,
     ),
 }
 

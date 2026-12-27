@@ -534,6 +534,7 @@ PROJECT_ROUTES = [
     ("GET", "/activity"),
     ("POST", "/fulltext/retrieve"),
     ("GET", "/fulltext/status"),
+    ("PATCH", "/fulltext/a1"),
     ("POST", "/search-runs/preview"),
     ("POST", "/search-runs"),
     ("GET", "/search-runs"),

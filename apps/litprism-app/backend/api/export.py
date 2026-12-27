@@ -3,6 +3,7 @@ from typing import Annotated, Literal
 
 from db.engine import get_db
 from db.models import (
+    Article,
     Criteria,
     DeduplicationLog,
     Project,
@@ -14,13 +15,14 @@ from db.models import (
 from dependencies import CurrentUser, get_owned_project
 from fastapi import APIRouter, Depends, HTTPException, Query
 from services import activity
+from services.exclusion import NOT_RETRIEVABLE, fulltext_reason_counts
 from services.export import (
     build_audit_log_csv,
     export_articles,
     generate_prisma_s_docx,
     load_ai_use,
 )
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import Response
 
@@ -104,10 +106,17 @@ async def _prisma_counts(
                 effective.label("decision"),
                 func.count(ScreeningResult.article_id.distinct()),
             )
+            .join(Article, Article.id == ScreeningResult.article_id)
             .where(
                 ScreeningResult.project_id == project_id,
                 ScreeningResult.criteria_id == active_criteria.id,
                 ScreeningResult.decision != "error",
+                # Reports marked not retrievable were not assessed at full text.
+                or_(
+                    ScreeningResult.stage != "fulltext",
+                    Article.fulltext_status.is_(None),
+                    Article.fulltext_status != NOT_RETRIEVABLE,
+                ),
             )
             .group_by(ScreeningResult.stage, effective)
         )
@@ -117,6 +126,9 @@ async def _prisma_counts(
         return sum(n for (s, _), n in by_decision.items() if s == stage)
 
     has_fulltext = stage_total("fulltext") > 0
+    sought, not_retrieved, by_reason = await fulltext_reason_counts(
+        project_id, active_criteria.id if active_criteria else None, db
+    )
 
     return PRISMAFlowCountsOut(
         db_records=sum(sq.result_count or 0 for sq in source_queries),
@@ -131,6 +143,9 @@ async def _prisma_counts(
             by_decision.get(("abstract", "include"), 0)
             + by_decision.get(("fulltext", "include"), 0)
         ),
+        reports_sought=sought,
+        reports_not_retrieved=not_retrieved,
+        fulltext_excluded_by_reason=by_reason,
     )
 
 
