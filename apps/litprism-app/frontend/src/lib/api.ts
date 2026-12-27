@@ -27,6 +27,7 @@ import type {
   EnrichmentStatusOut,
   FulltextScreeningEligibilityOut,
   FulltextStatusOut,
+  ExclusionReason,
   RetryFailedOut,
   LabelCheckOut,
   BenchmarkDatasetOut,
@@ -275,7 +276,7 @@ export const api = {
     override: (
       projectId: string,
       articleId: string,
-      body: { decision: ScreeningDecision; note?: string },
+      body: { decision: ScreeningDecision; note?: string; exclusion_reason?: ExclusionReason },
     ) =>
       request<ScreeningResultOut>(
         `/projects/${projectId}/screening/${articleId}/override`,
@@ -307,5 +308,11 @@ export const api = {
       ),
     status: (projectId: string) =>
       request<FulltextStatusOut>(`/projects/${projectId}/fulltext/status`),
+    /** Mark an article's full text not retrievable, or undo that. */
+    setStatus: (projectId: string, articleId: string, status: 'not_retrievable' | 'pending') =>
+      request<{ article_id: string; fulltext_status: string | null }>(
+        `/projects/${projectId}/fulltext/${articleId}`,
+        { method: 'PATCH', body: JSON.stringify({ status }) },
+      ),
   },
 }

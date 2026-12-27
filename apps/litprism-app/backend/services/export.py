@@ -21,6 +21,8 @@ from docx.shared import Inches, Pt
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from services.exclusion import fulltext_reason_counts
+
 _EXPORT_FORMATS = {"ris", "nbib", "csv", "json", "asreview", "prisma-s"}
 
 
@@ -321,6 +323,32 @@ def _add_ai_disclosure(doc: Document, ai_use: list[dict]) -> None:
     )
 
 
+def reason_label(reason: str) -> str:
+    return reason.replace("_", " ").capitalize()
+
+
+def _add_fulltext_reasons(doc: Document, prisma_counts: dict) -> None:
+    """Reports sought / not retrieved and full-text exclusions with a reason each."""
+    sought = prisma_counts.get("reports_sought", 0)
+    by_reason: dict[str, int] = prisma_counts.get("fulltext_excluded_by_reason") or {}
+    if not sought and not by_reason:
+        return
+    doc.add_paragraph()
+    doc.add_heading("Full-text assessment", level=2)
+    rows = [
+        ("Reports sought for retrieval", f"{sought:,}"),
+        ("Reports not retrieved", f"{prisma_counts.get('reports_not_retrieved', 0):,}"),
+        ("Reports excluded at full text", f"{sum(by_reason.values()):,}"),
+    ]
+    rows += [(f"  Reason: {reason_label(r)}", f"{n:,}") for r, n in sorted(by_reason.items())]
+    tbl = doc.add_table(rows=len(rows), cols=2)
+    tbl.style = "Table Grid"
+    for i, (label, value) in enumerate(rows):
+        tbl.rows[i].cells[0].text = label
+        tbl.rows[i].cells[1].text = value
+        tbl.rows[i].cells[1].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
+
+
 def generate_prisma_s_docx(
     project: Project,
     source_queries: list[SourceQuery],
@@ -377,6 +405,8 @@ def generate_prisma_s_docx(
         summary_tbl.rows[i].cells[0].text = label
         summary_tbl.rows[i].cells[1].text = value
         summary_tbl.rows[i].cells[1].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
+
+    _add_fulltext_reasons(doc, prisma_counts)
 
     if ai_use:
         _add_ai_disclosure(doc, ai_use)
@@ -528,6 +558,14 @@ async def _to_prisma_s(project_id: str, db: AsyncSession) -> bytes:
         "duplicates_removed": duplicates_removed,
         "records_screened": records_screened,
     }
+    sought, not_retrieved, by_reason = await fulltext_reason_counts(
+        project_id, active_criteria.id if active_criteria else None, db
+    )
+    prisma_counts.update(
+        reports_sought=sought,
+        reports_not_retrieved=not_retrieved,
+        fulltext_excluded_by_reason=by_reason,
+    )
 
     ai_use = await load_ai_use(project_id, db)
     return generate_prisma_s_docx(project, source_queries, upload_records, prisma_counts, ai_use)

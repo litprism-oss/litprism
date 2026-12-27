@@ -13,6 +13,7 @@ const LABELS: Record<string, string> = {
   'screening.failed': 'Run',
   'decision.overridden': 'Override',
   'fulltext.retrieved': 'Full text',
+  'fulltext.status_changed': 'Full text',
   'export.downloaded': 'Export',
 }
 

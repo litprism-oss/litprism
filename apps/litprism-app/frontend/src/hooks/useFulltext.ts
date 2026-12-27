@@ -26,3 +26,18 @@ export function useFulltextEligibility(projectId: string, enabled = true) {
     enabled: !!projectId && enabled,
   })
 }
+
+/** Mark an article's full text not retrievable, or undo it. */
+export function useSetFulltextStatus(projectId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ articleId, status }: { articleId: string; status: 'not_retrievable' | 'pending' }) =>
+      api.fulltext.setStatus(projectId, articleId, status),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['fulltextStatus', projectId] })
+      qc.invalidateQueries({ queryKey: ['screeningResults', projectId] })
+      qc.invalidateQueries({ queryKey: ['prisma', projectId] })
+      qc.invalidateQueries({ queryKey: ['activity', projectId] })
+    },
+  })
+}

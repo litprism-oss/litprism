@@ -117,6 +117,7 @@ export interface ArticleOut {
   publication_year: number | null
   created_at: string
   decision: ScreeningDecision | null
+  fulltext_status: string | null
 }
 
 export interface ArticleCountsOut {
@@ -283,7 +284,21 @@ export interface PRISMAFlowCounts {
   fulltext_assessed: number | null
   fulltext_excluded: number | null
   studies_included: number
+  reports_sought: number
+  reports_not_retrieved: number
+  fulltext_excluded_by_reason: Record<string, number>
 }
+
+export type ExclusionReason =
+  | 'wrong_population'
+  | 'wrong_intervention'
+  | 'wrong_comparator'
+  | 'wrong_outcome'
+  | 'wrong_study_design'
+  | 'wrong_publication_type'
+  | 'duplicate_report'
+  | 'not_in_language'
+  | 'other'
 
 export type ScreeningDecision = 'include' | 'exclude' | 'uncertain' | 'error'
 export type CriteriaAssessment = 'confirmed' | 'refuted' | 'unassessable'
@@ -311,6 +326,8 @@ export interface ScreeningResultOut {
   human_note: string | null
   prompt_version: string | null
   criteria_version: number | null
+  exclusion_reason: ExclusionReason | null
+  suggested_reason: ExclusionReason | null
 }
 
 export interface ArticleWithResult extends ArticleOut {
@@ -337,6 +354,7 @@ export interface FulltextStatusOut {
   unavailable: number
   error: number
   not_attempted: number
+  not_retrievable: number
 }
 
 export interface FulltextScreeningEligibilityOut {

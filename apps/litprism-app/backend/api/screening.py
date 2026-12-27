@@ -11,6 +11,7 @@ from litprism.screen.criteria import Criteria
 from litprism.screen.models import ReviewType as ScreenReviewType
 from litprism.screen.screener import Screener
 from services import activity
+from services.exclusion import suggest_reason
 from services.label_check import compare, parse_labels
 from services.screening import get_fulltext_eligible_articles
 from sqlalchemy import case, func, select
@@ -421,6 +422,8 @@ def _result_to_out(
         human_note=sr.human_note,
         prompt_version=sr.prompt_version,
         criteria_version=(criteria_versions or {}).get(sr.criteria_id),
+        exclusion_reason=sr.exclusion_reason,
+        suggested_reason=suggest_reason(sr.criteria_hits) if sr.stage == "fulltext" else None,
     )
 
 
@@ -614,6 +617,12 @@ async def override_screening_decision(
             detail="No screening result found for this article",
         )
 
+    if sr.stage == "fulltext" and body.decision == "exclude" and body.exclusion_reason is None:
+        raise HTTPException(
+            status_code=422,
+            detail="A reason is required to exclude an article at full-text stage",
+        )
+
     before = _effective_decision(sr)
     article = await db.get(Article, article_id)
     title = (article.title if article else None) or "Untitled article"
@@ -622,6 +631,11 @@ async def override_screening_decision(
     sr.human_override = True
     sr.human_decision = body.decision
     sr.human_note = body.note
+    sr.exclusion_reason = (
+        body.exclusion_reason.value
+        if sr.stage == "fulltext" and body.decision == "exclude" and body.exclusion_reason
+        else None
+    )
     sr.overridden_at = datetime.now(UTC)
     sr.overridden_by = user.id
     await activity.record(
@@ -636,6 +650,7 @@ async def override_screening_decision(
             "to": body.decision,
             "note": body.note,
             "stage": sr.stage,
+            "exclusion_reason": sr.exclusion_reason,
         },
     )
     await db.commit()

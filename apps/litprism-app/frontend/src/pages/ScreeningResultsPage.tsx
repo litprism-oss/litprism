@@ -4,6 +4,9 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { SearchX } from 'lucide-react'
 import { toast } from 'sonner'
 import { useScreeningRuns } from '@/hooks/useScreening'
+import { usePrismaCounts } from '@/hooks/usePrisma'
+import { sortedReasons, reasonLabel } from '@/lib/exclusion'
+import type { ExclusionReason } from '@/lib/types'
 import { useAllScreeningResults, useOverrideDecision } from '@/hooks/useScreeningResults'
 import { useCriteriaHistory } from '@/hooks/useCriteria'
 import { useIsMobile } from '@/hooks/useIsMobile'
@@ -47,12 +50,16 @@ export function ScreeningResultsPage() {
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<Sort>('confidence')
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  // The article whose exclusion-reason form is open (tied to an id, so moving away closes it).
+  const [excludingId, setExcludingId] = useState<string | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
 
   const counts = useMemo(() => countTabs(items ?? []), [items])
   const list = useMemo(() => filterAndSort(items ?? [], tab, query, sort), [items, tab, query, sort])
   // On desktop something is always selected; on a phone the list is shown until the user picks.
   const selected = list.find((a) => a.id === selectedId) ?? (isMobile ? undefined : list[0])
+  const excluding = !!selected && excludingId === selected.id
+  const setExcluding = (open: boolean) => setExcludingId(open && selected ? selected.id : null)
 
   const retry = useMutation({
     mutationFn: () => api.screening.retryFailed(projectId, run!.id),
@@ -73,15 +80,21 @@ export function ScreeningResultsPage() {
     onError: (e) => toast.error(e.message),
   })
 
-  function decide(decision: 'include' | 'exclude' | 'uncertain', note: string) {
+  function decide(decision: 'include' | 'exclude' | 'uncertain', note: string, exclusionReason?: ExclusionReason) {
     if (!selected || override.isPending) return
+    // Full-text exclusions need a reason: open the reason form instead of saving blindly.
+    if (decision === 'exclude' && selected.screening_result?.stage === 'fulltext' && !exclusionReason) {
+      setExcluding(true)
+      return
+    }
     const idx = list.findIndex((a) => a.id === selected.id)
     const next = list[idx + 1] ?? list[idx - 1]
     override.mutate(
-      { articleId: selected.id, decision, note: note || undefined },
+      { articleId: selected.id, decision, note: note || undefined, exclusionReason },
       {
         onSuccess: () => {
           toast.success(`Marked as ${decision === 'uncertain' ? 'needs full text' : decision}.`)
+          setExcluding(false)
           setSelectedId(isMobile ? null : (next?.id ?? null))
         },
         onError: (e) => toast.error(`${e.message}. Your decision was not saved.`),
@@ -175,6 +188,8 @@ export function ScreeningResultsPage() {
         </div>
       )}
 
+      {run?.stage === 'fulltext' && <ReasonsSoFar projectId={projectId} />}
+
       <div role="tablist" aria-label="Results" className="mb-4 flex gap-1 overflow-x-auto border-b border-line">
         {TAB_ORDER.map((t) => (
           <button
@@ -237,7 +252,7 @@ export function ScreeningResultsPage() {
             {error.message}. Your decisions are safe. Reload the page to try again.
           </Banner>
         ) : isMobile && selected ? (
-          <ResultDetail key={selected.id} article={selected} pending={override.isPending} onDecide={decide} onBack={() => setSelectedId(null)} />
+          <ResultDetail key={selected.id} article={selected} pending={override.isPending} onDecide={decide} excluding={excluding} onExcludingChange={setExcluding} onBack={() => setSelectedId(null)} />
         ) : (
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
             <section aria-label="Articles">
@@ -289,7 +304,7 @@ export function ScreeningResultsPage() {
             {!isMobile && (
               <div className="min-w-0">
                 {selected ? (
-                  <ResultDetail key={selected.id} article={selected} pending={override.isPending} onDecide={decide} />
+                  <ResultDetail key={selected.id} article={selected} pending={override.isPending} onDecide={decide} excluding={excluding} onExcludingChange={setExcluding} />
                 ) : (
                   <p className="rounded-xl border border-dashed border-line-strong p-6 text-center text-text-2">Pick an article to see the evidence.</p>
                 )}
@@ -299,5 +314,27 @@ export function ScreeningResultsPage() {
         )}
       </div>
     </div>
+  )
+}
+
+/** Side card on full-text runs: how many were excluded for each reason so far. */
+function ReasonsSoFar({ projectId }: { projectId: string }) {
+  const { data } = usePrismaCounts(projectId)
+  const reasons = sortedReasons(data?.fulltext_excluded_by_reason ?? {})
+  if (reasons.length === 0) return null
+  return (
+    <section aria-labelledby="reasons-h" className="mb-4 rounded-xl border border-line bg-surface p-4">
+      <h2 id="reasons-h" className="mb-2 text-xs font-semibold tracking-[0.04em] text-text-2 uppercase">
+        Exclusion reasons so far
+      </h2>
+      <ul className="grid gap-x-6 gap-y-1 text-[13px] sm:grid-cols-2">
+        {reasons.map(([key, n]) => (
+          <li key={key} className="flex justify-between gap-2">
+            <span className="text-ink">{reasonLabel(key)}</span>
+            <span className="font-semibold text-ink tabular-nums">{n.toLocaleString()}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
