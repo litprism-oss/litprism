@@ -1,308 +1,262 @@
-import { useState } from 'react'
-import { Link, useNavigate, useLocation, useParams } from 'react-router-dom'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { X } from 'lucide-react'
-import { useSearchRuns } from '@/hooks/useSearchRuns'
-import { useUploads } from '@/hooks/useUpload'
-import { useCriteria, useCriteriaHistory } from '@/hooks/useCriteria'
-import { useScreeningRuns } from '@/hooks/useScreening'
-import { api } from '@/lib/api'
+import type { ReactElement } from 'react'
+import { Link, useLocation, useParams } from 'react-router-dom'
+import {
+  Check,
+  Download,
+  History,
+  LayoutDashboard,
+  Library,
+  ListChecks,
+  Upload,
+  type LucideIcon,
+} from 'lucide-react'
+import { useProject } from '@/hooks/useProjects'
+import { useWorkflow } from '@/hooks/useWorkflow'
 import { cn } from '@/lib/utils'
-import { ConfirmDialog } from '@/components/common/ConfirmDialog'
+import type { StepKey, StepState, StepStatus } from '@/lib/workflow'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 
-interface NavItemProps {
-  label: string
-  to: string
-  active: boolean
+/** Extra routes that belong to a step besides its own page. */
+const STEP_ROUTES: Record<StepKey, string[]> = {
+  protocol: ['/criteria'],
+  find: ['/search'],
+  screen: ['/screening', '/calibrate'],
+  fulltext: ['/fulltext'],
+  report: ['/prisma'],
 }
 
-function NavItem({ label, to, active }: NavItemProps) {
-  const navigate = useNavigate()
+interface Tool {
+  key: string
+  label: string
+  path: string
+  icon: LucideIcon
+  /** False until the page exists (Activity log ships in Session 18.1). */
+  ready: boolean
+}
+
+const TOOLS: Tool[] = [
+  { key: 'articles', label: 'All articles', path: '/articles', icon: Library, ready: true },
+  { key: 'upload', label: 'Uploads', path: '/upload', icon: Upload, ready: true },
+  { key: 'export', label: 'Export', path: '/export', icon: Download, ready: true },
+  { key: 'label-check', label: 'Check my labels', path: '/label-check', icon: ListChecks, ready: true },
+  { key: 'activity', label: 'Activity log', path: '/activity', icon: History, ready: false },
+]
+
+const itemBase =
+  'flex items-center gap-3 rounded-md text-sm no-underline outline-none focus-visible:ring-2 focus-visible:ring-ring'
+
+function itemClass(active: boolean, collapsed: boolean) {
+  return cn(
+    itemBase,
+    collapsed ? 'size-10 justify-center' : 'min-h-9 px-3 py-1.5',
+    active ? 'bg-accent font-semibold text-include-fg' : 'text-text-2 hover:bg-muted hover:text-ink',
+  )
+}
+
+function StatusDot({ status, index }: { status: StepStatus; index: number }) {
   return (
-    <div
-      onClick={() => navigate(to)}
-      style={{
-        display: 'block',
-        padding: active ? '7px 16px 7px 14px' : '7px 16px',
-        fontSize: 13,
-        color: active ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
-        fontWeight: active ? 500 : 400,
-        background: active ? 'var(--color-background-secondary)' : 'transparent',
-        borderLeft: active ? '2px solid var(--color-text-primary)' : '2px solid transparent',
-        cursor: 'pointer',
-      }}
+    <span
+      aria-hidden="true"
+      className={cn(
+        'flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold tabular-nums',
+        status === 'done' && 'bg-primary text-primary-foreground',
+        status === 'current' && 'border-2 border-primary bg-surface text-primary',
+        status === 'todo' && 'border border-line-strong bg-muted text-text-3',
+      )}
     >
-      {label}
-    </div>
+      {status === 'done' ? <Check className="size-3.5" strokeWidth={3} /> : index + 1}
+    </span>
   )
 }
 
-interface SubItemProps {
+const STATUS_TEXT: Record<StepStatus, string> = {
+  done: 'done',
+  current: 'current step',
+  todo: 'to do',
+}
+
+/** Wraps a rail item in a tooltip; in the full sidebar it renders the item as is. */
+function WithTooltip({
+  collapsed,
+  label,
+  children,
+}: {
+  collapsed: boolean
   label: string
-  to: string
-  active: boolean
-  muted?: boolean
-}
-
-function SubItem({ label, to, active, muted }: SubItemProps) {
+  children: ReactElement
+}) {
+  if (!collapsed) return children
   return (
-    <Link
-      to={to}
-      style={{
-        display: 'block',
-        padding: '5px 16px 5px 28px',
-        fontSize: 12,
-        color: muted
-          ? 'var(--color-text-tertiary)'
-          : active
-            ? 'var(--color-text-primary)'
-            : 'var(--color-text-secondary)',
-        fontWeight: active ? 500 : 400,
-        background: active ? 'var(--color-background-secondary)' : 'transparent',
-        cursor: muted ? 'default' : 'pointer',
-        whiteSpace: 'nowrap',
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
-        textDecoration: 'none',
-        borderLeft: active ? '2px solid var(--color-text-primary)' : '2px solid transparent',
-        pointerEvents: muted ? 'none' : 'auto',
-        opacity: muted ? 0.5 : 1,
-      }}
-      onMouseEnter={(e) => {
-        if (!active && !muted)
-          (e.currentTarget as HTMLAnchorElement).style.background =
-            'var(--color-background-secondary)'
-      }}
-      onMouseLeave={(e) => {
-        if (!active && !muted)
-          (e.currentTarget as HTMLAnchorElement).style.background = 'transparent'
-      }}
-    >
-      · {label}
-    </Link>
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent side="right">{label}</TooltipContent>
+    </Tooltip>
   )
 }
 
-interface RunSubItemProps {
-  label: string
-  date: string | null
-  to: string
+function StepLink({
+  step,
+  index,
+  active,
+  collapsed,
+}: {
+  step: StepState
+  index: number
   active: boolean
-  projectId: string
-  runId: string
-}
-
-function RunSubItem({ label, date, to, active, projectId, runId }: RunSubItemProps) {
-  const [confirming, setConfirming] = useState(false)
-  const qc = useQueryClient()
-  const navigate = useNavigate()
-
-  const deleteMutation = useMutation({
-    mutationFn: () => api.screening.deleteRun(projectId, runId),
-    onSuccess: () => {
-      setConfirming(false)
-      qc.invalidateQueries({ queryKey: ['screeningRuns', projectId] })
-      navigate(`/projects/${projectId}/screening`)
-    },
-  })
-
+  collapsed: boolean
+}) {
   return (
-    <div className="group relative">
-      <Link
-        to={to}
-        className={cn(
-          'block truncate border-l-2 py-[5px] pr-9 pl-7 text-xs no-underline group-hover:bg-muted',
-          active
-            ? 'border-ink bg-muted font-medium text-ink'
-            : 'border-transparent text-text-2',
-        )}
-      >
-        · {label}
-        {date && <span className="font-normal text-text-3"> · {date}</span>}
-      </Link>
-      {/* Always in the DOM so that the keyboard can reach it */}
-      <button
-        type="button"
-        onClick={() => setConfirming(true)}
-        title="Remove from list"
-        aria-label={`Remove screening results: ${label}`}
-        className="absolute top-1/2 right-1 flex size-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-text-3 opacity-0 group-hover:opacity-100 hover:text-ink focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none pointer-coarse:opacity-100"
-      >
-        <X className="size-3.5" aria-hidden="true" />
-      </button>
-      <ConfirmDialog
-        open={confirming}
-        title="Remove these screening results?"
-        description="You won't be able to get them back."
-        confirmLabel="Remove"
-        tone="danger"
-        onConfirm={() => deleteMutation.mutate()}
-        onCancel={() => {
-          setConfirming(false)
-          deleteMutation.reset()
-        }}
-        pending={deleteMutation.isPending}
-        // e.g. 409 when the run is active or has human-overridden decisions
-        blockedReason={deleteMutation.error?.message}
-      />
-    </div>
+    <li>
+      <WithTooltip collapsed={collapsed} label={`${step.label} · ${step.detail}`}>
+        <Link
+          to={step.to}
+          aria-current={active ? 'page' : undefined}
+          aria-label={collapsed ? `${index + 1}. ${step.label}: ${step.detail}` : undefined}
+          className={cn(itemClass(active, collapsed), !collapsed && 'items-start py-2')}
+        >
+          <StatusDot status={step.status} index={index} />
+          {!collapsed && (
+            <span className="min-w-0 flex-1">
+              <span className="block truncate leading-6">{step.label}</span>
+              <span className="block truncate text-xs font-normal text-text-3">
+                <span className="sr-only">{STATUS_TEXT[step.status]}: </span>
+                {step.detail}
+              </span>
+              {step.progress !== undefined && (
+                <span
+                  role="progressbar"
+                  aria-label={`${step.label} progress`}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={step.progress}
+                  className="mt-1.5 block h-1 overflow-hidden rounded-full bg-muted"
+                >
+                  {/* width is the only dynamic value here */}
+                  <span
+                    className="block h-full rounded-full bg-primary"
+                    style={{ width: `${step.progress}%` }}
+                  />
+                </span>
+              )}
+            </span>
+          )}
+        </Link>
+      </WithTooltip>
+    </li>
   )
 }
 
-export function ProjectSidebar() {
-  const { projectId } = useParams<{ projectId: string }>()
-  const { pathname, search } = useLocation()
+function Eyebrow({ children, collapsed }: { children: string; collapsed: boolean }) {
+  if (collapsed) return <div className="mx-auto my-2 h-px w-6 bg-line" aria-hidden="true" />
+  return (
+    <p className="px-3 pt-4 pb-1 text-xs font-semibold tracking-[0.04em] text-text-3 uppercase">
+      {children}
+    </p>
+  )
+}
 
-  const { data: searchRuns } = useSearchRuns(projectId ?? '')
-  const { data: uploads } = useUploads(projectId ?? '')
-  const { data: activeCriteria } = useCriteria(projectId ?? '')
-  const { data: criteriaHistory } = useCriteriaHistory(projectId ?? '')
-  const { data: screeningRuns } = useScreeningRuns(projectId ?? '')
+interface ProjectSidebarProps {
+  /** Desktop icon rail (56 px) instead of the full 248 px sidebar. */
+  collapsed?: boolean
+  className?: string
+}
 
-  if (!projectId || projectId === 'new') return null
+export function ProjectSidebar({ collapsed = false, className }: ProjectSidebarProps) {
+  const { projectId = '' } = useParams<{ projectId: string }>()
+  const { pathname } = useLocation()
+  const validProject = !!projectId && projectId !== 'new'
+  const { data: project } = useProject(validProject ? projectId : '')
+  const { steps } = useWorkflow(validProject ? projectId : '')
+
+  if (!validProject) return null
 
   const base = `/projects/${projectId}`
-  const currentUrl = pathname + search
-
-  const active = (segment: string) =>
-    pathname.includes(`${base}/${segment}`) ||
-    (segment === 'overview' && (pathname === base || pathname === `${base}/`))
-
-  const completedRun = Array.isArray(searchRuns)
-    ? searchRuns.find((r) => r.status === 'completed')
-    : undefined
-
-  const sourceSubItems =
-    completedRun?.source_queries?.map((sq) => {
-      const to = `${base}/articles?source_query_id=${sq.id}`
-      return { id: sq.id, label: `${sq.source} · ${sq.result_count.toLocaleString()}`, to, active: currentUrl === to }
-    }) ?? []
-
-  const uploadSubItems = Array.isArray(uploads)
-    ? uploads.map((u) => {
-        const name = u.filename.length > 14 ? u.filename.slice(0, 12) + '…' : u.filename
-        const to = `${base}/articles?upload_record_id=${u.id}`
-        return { id: u.id, label: `${name} · ${u.record_count.toLocaleString()}`, to, active: currentUrl === to }
-      })
-    : []
-
-  // Build criteriaMap: id → version number
-  const criteriaMap = new Map(criteriaHistory?.map((c) => [c.id, c.version]) ?? [])
-
-  // Group all runs by criteria version. Abstract + full-text runs for the same
-  // criteria collapse into one sidebar entry.
-  type Run = NonNullable<typeof screeningRuns>[number]
-  const groupedByCriteria = new Map<string, Run[]>()
-  for (const run of screeningRuns ?? []) {
-    const group = groupedByCriteria.get(run.criteria_id) ?? []
-    group.push(run)
-    groupedByCriteria.set(run.criteria_id, group)
-  }
-
-  const criteriaEntries = [...groupedByCriteria.entries()]
-    .map(([criteriaId, runs]) => {
-      const version = criteriaMap.get(criteriaId) ?? '?'
-      const hasRunning = runs.some(r => r.status === 'running' || r.status === 'pending')
-      const allDone = runs.every(r => r.status === 'completed')
-      const latest = [...runs].sort(
-        (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
-      )[0]
-      const statusLabel = hasRunning ? 'in progress…'
-        : allDone ? 'done'
-        : latest.status === 'cancelled' || latest.status === 'paused' ? 'paused'
-        : latest.status
-      // Link to the fulltext completed run if available, otherwise latest completed, otherwise latest
-      const linkRun =
-        runs.find(r => r.status === 'completed' && r.stage === 'fulltext') ??
-        runs.find(r => r.status === 'completed') ??
-        latest
-      return { criteriaId, version, statusLabel, linkRun, latest }
-    })
-    .sort((a, b) => {
-      const aVer = typeof a.version === 'number' ? a.version : 0
-      const bVer = typeof b.version === 'number' ? b.version : 0
-      return aVer - bVer
-    })
+  const under = (path: string) => pathname === base + path || pathname.startsWith(`${base}${path}/`)
+  const overviewActive = pathname === base || pathname === `${base}/`
 
   return (
-    <nav
-      style={{
-        width: '100%',
-        minWidth: 220,
-        minHeight: '100%',
-        boxSizing: 'border-box',
-        background: 'var(--color-background-primary)',
-        borderRight: '0.5px solid var(--color-border-tertiary)',
-        padding: '12px 0',
-        overflowY: 'auto',
-        flexShrink: 0,
-      }}
-    >
-      <div>
-        <NavItem label="Overview" to={base}             active={active('overview')} />
-        <NavItem label="Search"   to={`${base}/search`} active={active('search')} />
-        {sourceSubItems.map((item) => (
-          <SubItem key={item.id} label={item.label} to={item.to} active={item.active} />
-        ))}
-
-        {/* Criteria — above Screen */}
-        <NavItem label="Criteria" to={`${base}/criteria`} active={active('criteria')} />
-        {activeCriteria && (
-          <SubItem
-            label={`v${activeCriteria.version} · active`}
-            to={`${base}/criteria`}
-            active={false}
-          />
+    <TooltipProvider delayDuration={200}>
+      <nav
+        aria-label="Project"
+        className={cn(
+          'flex h-full flex-col overflow-y-auto bg-surface py-3',
+          collapsed ? 'items-center px-2' : 'px-3',
+          className,
         )}
+      >
+        <ul className={cn('flex flex-col gap-0.5', collapsed && 'items-center')}>
+          <li>
+            <WithTooltip collapsed={collapsed} label="Overview">
+              <Link
+                to={base}
+                aria-current={overviewActive ? 'page' : undefined}
+                aria-label={collapsed ? 'Overview' : undefined}
+                className={itemClass(overviewActive, collapsed)}
+              >
+                <LayoutDashboard className="size-4 shrink-0" aria-hidden="true" />
+                {!collapsed && 'Overview'}
+              </Link>
+            </WithTooltip>
+          </li>
+        </ul>
 
-        {/* Screen — flat run list */}
-        <NavItem
-          label="Screen"
-          to={`${base}/screening`}
-          active={active('screening') && !pathname.includes('/results')}
-        />
-        {criteriaEntries.map(({ criteriaId, version, statusLabel, linkRun, latest }) => {
-          const label = `Version ${version} · ${statusLabel}`
-          const dateStr = linkRun.completed_at ?? linkRun.created_at
-          const date = dateStr
-            ? new Date(dateStr).toLocaleDateString('en-GB', { month: 'short', day: 'numeric' })
-            : null
-          const to = `${base}/screening/results?run_id=${linkRun.id}`
-          const isActive = currentUrl.startsWith(`${base}/screening/results`) &&
-            (currentUrl.includes(linkRun.id) || currentUrl.includes(latest.id))
+        <Eyebrow collapsed={collapsed}>Workflow</Eyebrow>
+        <ol className={cn('flex flex-col gap-0.5', collapsed && 'items-center')}>
+          {steps
+            ? steps.map((step, i) => (
+                <StepLink
+                  key={step.key}
+                  step={step}
+                  index={i}
+                  collapsed={collapsed}
+                  active={STEP_ROUTES[step.key].some(under)}
+                />
+              ))
+            : [0, 1, 2, 3, 4].map((i) => (
+                <li
+                  key={i}
+                  aria-hidden="true"
+                  className={cn(
+                    'animate-pulse rounded-md bg-muted',
+                    collapsed ? 'size-10' : 'my-1 h-10',
+                  )}
+                />
+              ))}
+        </ol>
 
-          return (
-            <RunSubItem
-              key={criteriaId}
-              label={label}
-              date={date}
-              to={to}
-              active={isActive}
-              projectId={projectId}
-              runId={latest.id}
-            />
-          )
-        })}
+        <div className={cn('my-3 h-px bg-line', collapsed ? 'w-6' : 'mx-3')} aria-hidden="true" />
 
-        <NavItem label="Export" to={`${base}/export`} active={active('export')} />
-      </div>
-
-      <div
-        style={{
-          height: '0.5px',
-          background: 'var(--color-border-tertiary)',
-          margin: '8px 16px',
-        }}
-      />
-
-      <div>
-        <NavItem label="Uploads" to={`${base}/upload`} active={active('upload')} />
-        {uploadSubItems.map((item) => (
-          <SubItem key={item.id} label={item.label} to={item.to} active={item.active} />
-        ))}
-        <NavItem label="PRISMA" to={`${base}/prisma`} active={active('prisma')} />
-        <NavItem label="Check labels" to={`${base}/label-check`} active={active('label-check')} />
-      </div>
-    </nav>
+        <Eyebrow collapsed={collapsed}>Tools</Eyebrow>
+        <ul className={cn('flex flex-col gap-0.5', collapsed && 'items-center')}>
+          {TOOLS.filter((t) => t.ready).map((tool) => {
+            const active = under(tool.path)
+            const count =
+              tool.key === 'articles' && project ? project.article_count.toLocaleString() : null
+            const Icon = tool.icon
+            return (
+              <li key={tool.key}>
+                <WithTooltip
+                  collapsed={collapsed}
+                  label={count ? `${tool.label} (${count})` : tool.label}
+                >
+                  <Link
+                    to={base + tool.path}
+                    aria-current={active ? 'page' : undefined}
+                    aria-label={collapsed ? tool.label : undefined}
+                    className={itemClass(active, collapsed)}
+                  >
+                    <Icon className="size-4 shrink-0" aria-hidden="true" />
+                    {!collapsed && <span className="min-w-0 flex-1 truncate">{tool.label}</span>}
+                    {!collapsed && count && (
+                      <span className="text-xs font-normal text-text-3 tabular-nums">{count}</span>
+                    )}
+                  </Link>
+                </WithTooltip>
+              </li>
+            )
+          })}
+        </ul>
+      </nav>
+    </TooltipProvider>
   )
 }
