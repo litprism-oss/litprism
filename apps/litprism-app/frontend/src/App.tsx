@@ -13,6 +13,7 @@ import { ExportPage } from '@/pages/ExportPage'
 import { LabelCheckPage } from '@/pages/LabelCheckPage'
 import { BenchmarksPage } from '@/pages/BenchmarksPage'
 import { PRISMAPage } from '@/pages/PRISMAPage'
+import { ActivityPage } from '@/pages/ActivityPage'
 import { ArticleListPage } from '@/pages/ArticleListPage'
 import { FulltextPage } from '@/pages/FulltextPage'
 import { CriteriaHistoryPage } from '@/pages/CriteriaHistoryPage'
@@ -50,6 +51,7 @@ export default function App() {
             <Route path="projects/:projectId/export" element={<ExportPage />} />
             <Route path="projects/:projectId/prisma" element={<PRISMAPage />} />
             <Route path="projects/:projectId/articles" element={<ArticleListPage />} />
+            <Route path="projects/:projectId/activity" element={<ActivityPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>

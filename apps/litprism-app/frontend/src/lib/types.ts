@@ -309,6 +309,8 @@ export interface ScreeningResultOut {
   human_override: boolean
   human_decision: string | null
   human_note: string | null
+  prompt_version: string | null
+  criteria_version: number | null
 }
 
 export interface ArticleWithResult extends ArticleOut {
@@ -394,3 +396,21 @@ export interface BenchmarkDatasetOut {
   relevant_count: number
   latest_run: BenchmarkRunOut | null
 }
+
+export interface ActivityEventOut {
+  id: string
+  kind: string
+  summary: string
+  detail: Record<string, unknown> | null
+  created_at: string
+  user_id: string | null
+  user_name: string | null
+  user_initials: string | null
+}
+
+export interface ActivityEventListOut {
+  items: ActivityEventOut[]
+  next_before: string | null
+}
+
+export type ActivityFilter = 'all' | 'overrides' | 'criteria' | 'runs'

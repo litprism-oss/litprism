@@ -42,6 +42,13 @@ const EXPORT_GROUPS: ExportGroup[] = [
         format: 'prisma-s',
         ext: 'docx',
       },
+      {
+        label: 'Audit log',
+        description:
+          'Every screening decision with its model, prompt version, criteria version and who changed it (.csv).',
+        format: 'audit-log',
+        ext: 'csv',
+      },
     ],
   },
 ]

@@ -30,7 +30,7 @@ interface Tool {
   label: string
   path: string
   icon: LucideIcon
-  /** False until the page exists (Activity log ships in Session 18.1). */
+  /** False until the page exists. */
   ready: boolean
 }
 
@@ -39,7 +39,7 @@ const TOOLS: Tool[] = [
   { key: 'upload', label: 'Uploads', path: '/upload', icon: Upload, ready: true },
   { key: 'export', label: 'Export', path: '/export', icon: Download, ready: true },
   { key: 'label-check', label: 'Check my labels', path: '/label-check', icon: ListChecks, ready: true },
-  { key: 'activity', label: 'Activity log', path: '/activity', icon: History, ready: false },
+  { key: 'activity', label: 'Activity log', path: '/activity', icon: History, ready: true },
 ]
 
 const itemBase =
