@@ -1,0 +1,17 @@
+# One site for the real name, and one for TEST_DOMAIN (<ip-with-dashes>.sslip.io) so the API
+# can be tested before DNS moves. With TEST_DOMAIN unset the second block is empty and ignored.
+{$API_DOMAIN:api.litprism.org} {
+	encode gzip
+	request_body {
+		max_size 50MB
+	}
+	reverse_proxy api:8000
+}
+
+{$TEST_DOMAIN:invalid.localhost} {
+	encode gzip
+	request_body {
+		max_size 50MB
+	}
+	reverse_proxy api:8000
+}

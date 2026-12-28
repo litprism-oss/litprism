@@ -1,5 +1,107 @@
 # Deploying LitPrism
 
+## Hosting: one Linux server (current: Oracle Cloud Always Free)
+
+The Azure credit ends in early 2027, so the backend moves to one Linux server. Supabase
+(database) and Vercel (frontend) do not move. The API keeps the name `api.litprism.org`, so
+Vercel's `VITE_API_URL` / `VITE_WS_URL` stay as they are: only DNS changes.
+
+| Service | Image | Role |
+|---|---|---|
+| `caddy` | `caddy:2-alpine` | ports 80/443, automatic Let's Encrypt, proxies to `api:8000` (WebSockets included) |
+| `api` | backend image | `LITPRISM_ROLE=api`, one uvicorn process |
+| `worker` | backend image | `LITPRISM_ROLE=worker`, Celery + beat, `CELERY_CONCURRENCY` (default 2) |
+| `redis` | `redis:7-alpine` | queue only: no persistence, 128 MB, `noeviction` |
+
+Files: `apps/litprism-app/server/` (`cloud-init.yml`, `compose.yml`, `Caddyfile`, `make-env.sh`) and
+the workflow `.github/workflows/deploy-server.yml`. On the server, `/opt/litprism/` holds
+`compose.yml`, `Caddyfile` and `.env` (mode 600, rewritten by each deploy). Nothing in
+`compose.yml` is Oracle-specific.
+
+### Oracle Cloud setup
+
+1. Sign up at cloud.oracle.com and choose the **home region** carefully (Zurich or Frankfurt):
+   it cannot be changed, and Always Free resources exist only there.
+2. **Upgrade to Pay As You Go** (Billing → Upgrade) and create a **budget alert at 1 CHF**
+   (Billing → Budgets). See "Always Free limits" below for why.
+3. Create the instance (Compute → Instances → Create):
+   - shape **VM.Standard.A1.Flex**, **2 OCPUs / 12 GB**, image **Ubuntu 24.04** (aarch64);
+   - a public IPv4 address;
+   - under "Add SSH keys" paste your public key;
+   - under Advanced options → Management → "Cloud-init script", paste
+     `apps/litprism-app/server/cloud-init.yml` after replacing `REPLACE_WITH_PUBLIC_KEY` with
+     your public key (one line, `ssh-ed25519 AAAA…`).
+4. In the VCN's **security list** add ingress rules for TCP **80** and **443** from `0.0.0.0/0`.
+   (The host firewall is opened by cloud-init.)
+5. **"Out of host capacity"** means Oracle has no free A1 capacity in that availability domain
+   right now. Retry later (early morning often works), or pick another availability domain.
+
+### Always Free limits and reclamation
+
+Always Free allows up to 4 A1 OCPUs and 24 GB RAM in total, plus 200 GB of block storage. Oracle may
+**reclaim idle Always Free instances**: CPU, network and memory all under 20 % for 7 days. Upgrading
+to Pay As You Go exempts the instance from that rule, and stays free as long as you only use Always
+Free shapes and sizes. **Anything bigger than the free allowance is billed**, so keep the
+budget alert, and don't resize the instance or add paid resources.
+
+### Hetzner fallback
+
+If Oracle reclaims the instance or closes the account: create a Hetzner Cloud server (**CPX02**,
+or **CX23** with 4 GB RAM), Ubuntu 24.04, paste the same cloud-init file (the firewall step
+detects Hetzner and uses `ufw`). The same compose files run unchanged. On a small host lower the
+memory with GitHub variables `SERVER_API_MEM`, `SERVER_WORKER_MEM` and `SERVER_CELERY_CONCURRENCY`
+(e.g. `512m`, `1g`, `1`). Update `SERVER_HOST` / `SERVER_KNOWN_HOSTS`, redeploy, switch DNS.
+
+### GitHub secrets and variables
+
+Same as sections 1 and 3 below (database, `SECRET_KEY`, LLM key, `SUPABASE_URL`, …), minus the
+`AZURE_*` ones, plus:
+
+| Name | Kind | Value |
+|---|---|---|
+| `SERVER_HOST` | secret | the server's public IPv4 (or DNS name) |
+| `SERVER_SSH_KEY` | secret | the **private** key matching the public key in cloud-init |
+| `SERVER_KNOWN_HOSTS` | secret | output of `ssh-keyscan -t ed25519 <host>` (the deploy fails without it) |
+| `SERVER_TEST_DOMAIN` | variable, optional | `<ip-with-dashes>.sslip.io` (e.g. `203-0-113-7.sslip.io`): lets you test with a real certificate before DNS moves |
+| `SERVER_API_MEM`, `SERVER_WORKER_MEM`, `SERVER_CELERY_CONCURRENCY` | variables, optional | resource overrides for small hosts |
+
+### Deploy
+
+**Actions → Deploy to server → Run workflow.** It builds the image natively for arm64 and amd64,
+publishes `ghcr.io/litprism-oss/litprism-backend:<sha12>`, runs `alembic upgrade head`, copies the
+compose files, writes `.env`, starts the stack and polls `/docs` for up to 3 minutes. If the
+package is private, nothing else is needed: the server logs in with the job's token during the deploy.
+Never set `AUTH_DISABLED=true` for real use (the deploy prints a warning).
+
+### Operating it
+
+```bash
+ssh deploy@<host> 'cd /opt/litprism && docker compose logs -f api'      # logs (api, worker, caddy, redis)
+ssh deploy@<host> 'cd /opt/litprism && docker compose restart api worker'
+ssh deploy@<host> 'cd /opt/litprism && docker compose ps'
+```
+
+**Rollback:** run **Deploy to server** from an older commit (*Use workflow from* that branch or
+tag). Migrations only add, so the older image still runs.
+
+### DNS switch
+
+1. Deploy with `SERVER_TEST_DOMAIN` set and check `https://<ip-with-dashes>.sslip.io/docs`.
+2. In Cloudflare, set the `A` record `api` → the server IPv4, **DNS only** (grey cloud), and remove
+   the old Azure `CNAME` and `asuid.api` `TXT`.
+3. Once it propagates, check `https://api.litprism.org/docs` (Caddy fetches the certificate on the
+   first request) and test the app.
+
+### Deleting Azure afterwards
+
+When the app works on the server: `az group delete -n litprism-rg --yes --no-wait`, then remove
+the federated credentials and the `AZURE_*` secrets. Leave `deploy-azure.yml` in place until then.
+
+---
+
+*Sections 1–5 and "Custom domain" below are shared; the Azure parts (section 2, "Deploy the
+backend", "Operating the deployed apps", "Cost and shutting down") are **legacy, being retired**.*
+
 | Piece | Where | Notes |
 |---|---|---|
 | React frontend | Vercel | Static Vite build |
@@ -26,7 +128,7 @@ Everything is in one resource group, `litprism-rg`, in `westeurope`.
 3. Plain `postgresql://` strings work as-is; the app rewrites them to `postgresql+asyncpg://`.
    If the password contains `@ # / ?` characters, reset it to letters and numbers.
 
-## 2. Azure (one-time, in Cloud Shell)
+## 2. Azure (one-time, in Cloud Shell) — legacy, being retired
 
 GitHub logs in to Azure with OIDC through a user-assigned managed identity, so there is no
 password to store and no Entra app registration is needed (many tenants block those).
@@ -121,7 +223,7 @@ production. The API logs a warning at startup when it is on.
 then shares one account and can see and delete every project. Fine for a free-key demo with
 disposable data; remove the variable and set up login before real use.
 
-## 4. Deploy the backend
+## 4. Deploy the backend (Azure) — legacy, being retired
 
 **Actions → Deploy to Azure → Run workflow** (branch `dev`). It provisions the registry,
 environment and Redis, builds and pushes the image, runs `alembic upgrade head`, and
@@ -135,7 +237,7 @@ If the workflow misbehaves you can run the same script in Cloud Shell:
 `bash apps/litprism-app/azure/deploy.sh infra`, push an image to the registry, then set
 `IMAGE`, `DATABASE_URL`, `SECRET_KEY` and run `bash apps/litprism-app/azure/deploy.sh apps`.
 
-## Operating the deployed apps
+## Operating the deployed apps (Azure) — legacy, being retired
 
 **Actions → Azure ops → Run workflow** (branch `dev`) works without a local `az` login:
 
@@ -231,7 +333,7 @@ Limits:
   Azure) right after merging and test on the real site, or set up a staging API (a second
   Container App + Supabase branch) and point the Preview `VITE_API_URL` at it.
 
-## Cost and shutting down
+## Cost and shutting down (Azure) — legacy, being retired
 
 Three always-on containers (about 1.25 vCPU / 2.5 GiB in total) plus a Basic container
 registry. Watch **Cost Management → Cost analysis** after the first days. To stop all charges:
