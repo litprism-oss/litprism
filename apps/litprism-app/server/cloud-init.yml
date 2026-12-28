@@ -3,7 +3,7 @@
 # create the instance (Oracle Cloud or Hetzner, Ubuntu 24.04, arm64 or amd64).
 #
 # BEFORE YOU PASTE: replace REPLACE_WITH_PUBLIC_KEY below with your SSH public key, the single
-# line from ~/.ssh/id_ed25519.pub (it starts with "ssh-ed25519 AAAA...").
+# line from ~/.ssh/litprism_deploy.pub (it starts with "ssh-ed25519 AAAA...").
 #
 # It creates the `deploy` user, installs Docker, unattended-upgrades and fail2ban, opens ports
 # 80 and 443 in the host firewall, adds 2 GB of swap and prepares /opt/litprism.
