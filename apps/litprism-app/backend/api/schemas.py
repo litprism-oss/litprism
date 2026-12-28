@@ -23,12 +23,18 @@ class ProjectUpdate(BaseModel):
     research_question: str | None = None
 
 
+class SampleProjectCreate(BaseModel):
+    slug: str = "wilson-disease"
+    fresh: bool = False
+
+
 class ProjectOut(BaseModel):
     id: str
     name: str
     description: str | None
     research_question: str | None
     review_type: ReviewType
+    sample_slug: str | None = None
     created_at: datetime
     # Live counts (filled by the projects routes). `included_count` uses the latest
     # screening result per article, with a human override taking precedence.

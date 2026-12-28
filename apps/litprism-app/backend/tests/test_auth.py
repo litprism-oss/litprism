@@ -515,6 +515,7 @@ PROJECT_ROUTES = [
     ("GET", "/screening/stale-count"),
     ("POST", "/screening/preview"),
     ("POST", "/screening/label-check"),
+    ("POST", "/screening/label-check/sample"),
     ("POST", "/screening/run"),
     ("GET", "/screening/runs"),
     ("GET", "/screening/runs/r1"),

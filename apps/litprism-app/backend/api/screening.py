@@ -5,15 +5,21 @@ from typing import Annotated, Literal
 from db.engine import get_db
 from db.models import Article, Project, ScreeningResult, ScreeningRun
 from db.models import Criteria as DBCriteria
-from dependencies import CurrentUser, get_owned_project, require_member
+from dependencies import CurrentUser, OwnedProject, get_owned_project, require_member
 from enums import ExclusionReason
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from litprism.screen.criteria import Criteria
 from litprism.screen.models import ReviewType as ScreenReviewType
 from litprism.screen.screener import Screener
-from services import activity, spotcheck
+from services import activity, sample, spotcheck
 from services.exclusion import suggest_reason
-from services.label_check import compare, parse_labels
+from services.label_check import (
+    LabelRow,
+    NothingScreenedError,
+    compare_project,
+    norm_doi,
+    parse_labels,
+)
 from services.screening import fulltext_candidates_stmt, get_fulltext_eligible_articles
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -883,31 +889,17 @@ async def label_check(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    ranked = (
-        select(
-            ScreeningResult.article_id.label("article_id"),
-            ScreeningResult.decision.label("decision"),
-            func.row_number()
-            .over(
-                partition_by=ScreeningResult.article_id,
-                order_by=ScreeningResult.screened_at.desc(),
-            )
-            .label("rn"),
-        )
-        .where(ScreeningResult.project_id == project_id, ScreeningResult.decision != "error")
-        .subquery()
-    )
-    found = (
-        await db.execute(
-            select(Article.id, Article.title, Article.doi, ranked.c.decision)
-            .join(ranked, ranked.c.article_id == Article.id)
-            .where(ranked.c.rn == 1)
-        )
-    ).all()
-    if not found:
-        raise HTTPException(status_code=409, detail="Screen some articles first.")
+    return _label_check_out(await _label_check_result(db, project_id, rows))
 
-    result = compare(rows, [(a, t, d, dec) for a, t, d, dec in found])
+
+async def _label_check_result(db: AsyncSession, project_id: str, rows):
+    try:
+        return await compare_project(db, project_id, rows)
+    except NothingScreenedError:
+        raise HTTPException(status_code=409, detail="Screen some articles first.") from None
+
+
+def _label_check_out(result) -> LabelCheckOut:
     m = result.metrics
     return LabelCheckOut(
         uploaded=result.uploaded,
@@ -921,6 +913,18 @@ async def label_check(
         missed=result.missed_total,
         missed_titles=result.missed_titles,
     )
+
+
+@router.post("/{project_id}/screening/label-check/sample", response_model=LabelCheckOut)
+async def label_check_sample(project: OwnedProject, db: DB) -> LabelCheckOut:
+    """Label check for a sample review, using the authors' decisions bundled with the dataset."""
+    dataset = sample.load(project.sample_slug) if project.sample_slug else None
+    if dataset is None:
+        raise HTTPException(status_code=404, detail="This review is not a sample review.")
+    rows = [
+        LabelRow(r["title"], norm_doi(r.get("doi")), bool(r["label"])) for r in dataset["records"]
+    ]
+    return _label_check_out(await _label_check_result(db, project.id, rows))
 
 
 # ---------------------------------------------------------------------------

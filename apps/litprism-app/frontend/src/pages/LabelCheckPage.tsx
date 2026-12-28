@@ -1,10 +1,10 @@
 import { useRef, useState } from 'react'
-import { useParams } from 'react-router-dom'
-import { useMutation } from '@tanstack/react-query'
+import { Link, useParams } from 'react-router-dom'
 import { Upload } from 'lucide-react'
-import { api } from '@/lib/api'
+import { useProject } from '@/hooks/useProjects'
+import { useCompareSampleLabels, useLabelCheckFile } from '@/hooks/useLabelCheck'
+import { markCompared } from '@/lib/sample'
 import type { LabelCheckOut } from '@/lib/types'
-import { SampleData } from '@/components/SampleData'
 import { PageHeader } from '@/components/common/PageHeader'
 import { Banner } from '@/components/common/Banner'
 import { StatCard } from '@/components/common/StatCard'
@@ -27,51 +27,109 @@ export function LabelCheckPage() {
   const { projectId = '' } = useParams()
   const input = useRef<HTMLInputElement>(null)
   const [result, setResult] = useState<LabelCheckOut | null>(null)
-  const mutation = useMutation({
-    mutationFn: (file: File) => api.screening.labelCheck(projectId, file),
-    onSuccess: setResult,
-  })
+  const { data: project } = useProject(projectId)
+  const isSample = !!project?.sample_slug
+  const [ownCsv, setOwnCsv] = useState(false)
+  const fileMutation = useLabelCheckFile(projectId)
+  const sampleMutation = useCompareSampleLabels(projectId)
+  const useSample = isSample && !ownCsv
+  const mutation = useSample ? sampleMutation : fileMutation
+  const canCompare = (project?.screened_count ?? 0) > 0
   const matrix = result ? confusion(result) : null
 
   return (
     <div className="max-w-3xl space-y-4">
       <PageHeader
         title="Check my labels"
-        description="Upload your own include/exclude decisions to see how many relevant articles the AI would have missed. Nothing is re-screened, so it is instant and costs no credits."
+        description={
+          useSample
+            ? "Compare what the AI decided with the decisions of the authors of the published review. Nothing is re-screened, so it is instant and costs no credits."
+            : "Upload your own include/exclude decisions to see how many relevant articles the AI would have missed. Nothing is re-screened, so it is instant and costs no credits."
+        }
       />
 
       <section className="rounded-xl border border-line bg-surface p-4">
-        <p className="mb-3">
-          Columns: <b>title</b> (or <b>doi</b>) and a label column named <b>label</b>,{' '}
-          <b>label_included</b>, <b>included</b> or <b>decision</b>. Use 1 / yes / include for
-          relevant articles and 0 / no / exclude for the rest.
-        </p>
-        <input
-          ref={input}
-          type="file"
-          accept=".csv,text/csv"
-          hidden
-          aria-label="Choose a CSV file of your labels"
-          onChange={(e) => {
-            const f = e.target.files?.[0]
-            if (f) mutation.mutate(f)
-            e.target.value = ''
-          }}
-        />
-        <Button className="min-h-11" onClick={() => input.current?.click()} disabled={mutation.isPending}>
-          <Upload aria-hidden="true" />
-          {mutation.isPending ? 'Comparing…' : 'Choose CSV file'}
-        </Button>
+        {useSample ? (
+          <>
+            <p className="mb-3">
+              The 150 records come with the authors&apos; final decisions (29 relevant). Screen the
+              records first, then compare.
+            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                className="min-h-11"
+                disabled={!canCompare || sampleMutation.isPending}
+                onClick={() =>
+                  sampleMutation.mutate(undefined, {
+                    onSuccess: (r) => {
+                      markCompared(projectId)
+                      setResult(r)
+                    },
+                  })
+                }
+              >
+                {sampleMutation.isPending ? 'Comparing…' : "Compare with the authors' decisions"}
+              </Button>
+              <Button variant="ghost" className="min-h-11" onClick={() => setOwnCsv(true)}>
+                Use my own CSV instead
+              </Button>
+            </div>
+            {!canCompare && (
+              <p className="mt-3 text-[13px] text-text-2">
+                Available once screening has results.{' '}
+                <Link
+                  to={`/projects/${projectId}/screening`}
+                  className="font-semibold text-primary underline"
+                >
+                  Go to screening
+                </Link>
+              </p>
+            )}
+          </>
+        ) : (
+          <>
+            <p className="mb-3">
+              Columns: <b>title</b> (or <b>doi</b>) and a label column named <b>label</b>,{' '}
+              <b>label_included</b>, <b>included</b> or <b>decision</b>. Use 1 / yes / include for
+              relevant articles and 0 / no / exclude for the rest.
+            </p>
+            <input
+              ref={input}
+              type="file"
+              accept=".csv,text/csv"
+              hidden
+              aria-label="Choose a CSV file of your labels"
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                if (f) fileMutation.mutate(f, { onSuccess: setResult })
+                e.target.value = ''
+              }}
+            />
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                className="min-h-11"
+                onClick={() => input.current?.click()}
+                disabled={fileMutation.isPending}
+              >
+                <Upload aria-hidden="true" />
+                {fileMutation.isPending ? 'Comparing…' : 'Choose CSV file'}
+              </Button>
+              {isSample && (
+                <Button variant="ghost" className="min-h-11" onClick={() => setOwnCsv(false)}>
+                  Compare with the authors&apos; decisions instead
+                </Button>
+              )}
+            </div>
+          </>
+        )}
         {mutation.isError && (
           <div className="mt-3">
-            <Banner tone="error" title="Couldn't compare your labels">
+            <Banner tone="error" title="Couldn't compare the labels">
               {mutation.error.message} Your screening results were not changed.
             </Banner>
           </div>
         )}
       </section>
-
-      <SampleData />
 
       {result && (
         <div className="space-y-4" aria-live="polite">
