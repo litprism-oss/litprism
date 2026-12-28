@@ -506,6 +506,8 @@ async def test_other_users_project_is_404_for_get_patch_delete(client, other_cli
 # Every project-scoped route, by router. The body is deliberately absent or empty:
 # the ownership check must fire before request validation, so a stranger sees 404, not 422.
 PROJECT_ROUTES = [
+    ("GET", "/methods-text"),
+    ("GET", "/report-readiness"),
     ("GET", "/criteria"),
     ("GET", "/criteria/history"),
     ("GET", "/criteria/1"),
@@ -513,6 +515,7 @@ PROJECT_ROUTES = [
     ("GET", "/screening/stale-count"),
     ("POST", "/screening/preview"),
     ("POST", "/screening/label-check"),
+    ("POST", "/screening/label-check/sample"),
     ("POST", "/screening/run"),
     ("GET", "/screening/runs"),
     ("GET", "/screening/runs/r1"),
@@ -523,15 +526,25 @@ PROJECT_ROUTES = [
     ("DELETE", "/screening/runs/r1"),
     ("GET", "/screening/results"),
     ("POST", "/screening/a1/override"),
+    ("POST", "/screening/a1/spotcheck"),
+    ("GET", "/screening/spotcheck-summary"),
     ("GET", "/screening/fulltext-eligibility"),
     ("POST", "/screening/fulltext-run"),
     ("POST", "/upload"),
     ("GET", "/uploads"),
+    ("PATCH", "/uploads/{upload_id}"),
     ("GET", "/prisma-counts"),
     ("GET", "/export/csv"),
     ("GET", "/export/prisma-s"),
+    ("GET", "/export/audit-log"),
+    ("GET", "/activity"),
+    ("POST", "/calibration"),
+    ("GET", "/calibration"),
+    ("GET", "/calibration/r1"),
+    ("POST", "/calibration/r1/items/i1"),
     ("POST", "/fulltext/retrieve"),
     ("GET", "/fulltext/status"),
+    ("PATCH", "/fulltext/a1"),
     ("POST", "/search-runs/preview"),
     ("POST", "/search-runs"),
     ("GET", "/search-runs"),
@@ -540,6 +553,8 @@ PROJECT_ROUTES = [
     ("POST", "/search-runs/r1/execute"),
     ("GET", "/search-runs/r1/articles"),
     ("GET", "/articles"),
+    ("GET", "/articles/counts"),
+    ("GET", "/duplicates"),
     ("GET", "/enrichment/status"),
 ]
 
@@ -578,7 +593,12 @@ def test_project_routes_list_is_complete():
         if not isinstance(route, APIRoute) or "{project_id}" not in route.path:
             continue
         tail = route.path.split("{project_id}", 1)[1]
-        tail = tail.replace("{run_id}", "r1").replace("{article_id}", "a1")
+        tail = (
+            tail.replace("{run_id}", "r1")
+            .replace("{round_id}", "r1")
+            .replace("{item_id}", "i1")
+            .replace("{article_id}", "a1")
+        )
         tail = tail.replace("{version}", "1").replace("{fmt}", "csv")
         for method in route.methods:
             if tail:  # "/projects/{project_id}" itself is covered by its own tests
@@ -597,6 +617,8 @@ MEMBER_ONLY_ROUTES = [
     ("POST", "/screening/runs/r1/retry-failed"),
     ("POST", "/screening/fulltext-run"),
     ("POST", "/fulltext/retrieve"),
+    ("POST", "/calibration"),
+    ("POST", "/calibration/r1/items/i1"),
 ]
 
 

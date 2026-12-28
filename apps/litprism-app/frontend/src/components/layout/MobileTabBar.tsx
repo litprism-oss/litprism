@@ -1,71 +1,55 @@
 import { Link, useLocation, useParams } from 'react-router-dom'
+import { FileText, LayoutDashboard, Library, ListChecks, type LucideIcon } from 'lucide-react'
+import { cn } from '@/lib/utils'
 
-const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, 'aria-hidden': true } as const
+interface Tab {
+  key: string
+  label: string
+  path: string
+  icon: LucideIcon
+  /** Other routes that light this tab. */
+  also?: string[]
+}
 
-const TABS = [
-  { key: 'overview', label: 'Overview', path: '', icon: <path d="M4 11l8-7 8 7v9H4z" /> },
-  {
-    key: 'search',
-    label: 'Search',
-    path: '/search',
-    icon: (
-      <>
-        <circle cx="11" cy="11" r="6" />
-        <path d="M16 16l4 4" />
-      </>
-    ),
-  },
-  { key: 'criteria', label: 'Criteria', path: '/criteria', icon: <path d="M5 12l4 4 10-10" /> },
-  { key: 'screening', label: 'Screen', path: '/screening', icon: <path d="M4 6h16M7 12h10M10 18h4" /> },
-  { key: 'export', label: 'Export', path: '/export', icon: <path d="M12 4v11M7 11l5 5 5-5M5 20h14" /> },
+const TABS: Tab[] = [
+  { key: 'overview', label: 'Overview', path: '', icon: LayoutDashboard },
+  { key: 'screen', label: 'Screen', path: '/screening', icon: ListChecks, also: ['/calibrate', '/fulltext'] },
+  { key: 'articles', label: 'Articles', path: '/articles', icon: Library },
+  { key: 'report', label: 'Report', path: '/prisma', icon: FileText, also: ['/export'] },
 ]
 
-/** Phone navigation for the four-step flow. Secondary pages (uploads, PRISMA, articles)
- *  stay in the menu opened from the top bar. */
+/** Phone navigation. The full workflow and tools are in the menu opened from the header. */
 export function MobileTabBar() {
   const { projectId } = useParams<{ projectId: string }>()
   const { pathname } = useLocation()
   if (!projectId || projectId === 'new') return null
 
   const base = `/projects/${projectId}`
-  const isActive = (key: string, path: string) =>
-    key === 'overview' ? pathname === base || pathname === `${base}/` : pathname.startsWith(base + path)
+  const under = (path: string) => pathname === base + path || pathname.startsWith(`${base}${path}/`)
+  const isActive = (tab: Tab) =>
+    tab.path === ''
+      ? pathname === base || pathname === `${base}/`
+      : [tab.path, ...(tab.also ?? [])].some(under)
 
   return (
     <nav
-      aria-label="Review steps"
-      style={{
-        flexShrink: 0,
-        height: 60,
-        display: 'grid',
-        gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
-        background: 'var(--color-background-primary)',
-        borderTop: '0.5px solid var(--color-border-secondary)',
-        paddingBottom: 'env(safe-area-inset-bottom)',
-      }}
+      aria-label="Review sections"
+      className="grid h-16 shrink-0 grid-cols-4 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]"
     >
       {TABS.map((tab) => {
-        const active = isActive(tab.key, tab.path)
+        const active = isActive(tab)
+        const Icon = tab.icon
         return (
           <Link
             key={tab.key}
             to={base + tab.path}
             aria-current={active ? 'page' : undefined}
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 2,
-              textDecoration: 'none',
-              fontSize: 11,
-              fontWeight: active ? 500 : 400,
-              color: active ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
-            }}
+            className={cn(
+              'flex flex-col items-center justify-center gap-1 text-xs no-underline outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
+              active ? 'font-semibold text-primary' : 'text-text-2',
+            )}
           >
-            <svg width="20" height="20" viewBox="0 0 24 24" {...stroke}>
-              {tab.icon}
-            </svg>
+            <Icon className="size-5" aria-hidden="true" />
             {tab.label}
           </Link>
         )

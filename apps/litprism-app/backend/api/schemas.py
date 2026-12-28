@@ -2,8 +2,8 @@ from datetime import date, datetime
 from typing import Literal
 
 from constants import ALL_SOURCES
-from enums import ReviewType
-from pydantic import BaseModel, ConfigDict, computed_field, field_validator
+from enums import ExclusionReason, ReviewType
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 # ---------------------------------------------------------------------------
 # Projects
@@ -23,18 +23,25 @@ class ProjectUpdate(BaseModel):
     research_question: str | None = None
 
 
+class SampleProjectCreate(BaseModel):
+    slug: str = "wilson-disease"
+    fresh: bool = False
+
+
 class ProjectOut(BaseModel):
     id: str
     name: str
     description: str | None
     research_question: str | None
     review_type: ReviewType
+    sample_slug: str | None = None
     created_at: datetime
     # Live counts (filled by the projects routes). `included_count` uses the latest
     # screening result per article, with a human override taking precedence.
     article_count: int = 0
     screened_count: int = 0
     included_count: int = 0
+    uncertain_count: int = 0
     has_criteria: bool = False
     model_config = ConfigDict(from_attributes=True)
 
@@ -124,6 +131,8 @@ class ArticleOut(BaseModel):
     fulltext_status: str | None
     fulltext_source: str | None
     created_at: datetime
+    # Latest screening decision (human call wins); filled only by the article list route.
+    decision: str | None = None
 
     @computed_field
     @property
@@ -230,6 +239,9 @@ class ScreeningPreviewResult(BaseModel):
 class ScreeningRunCreate(BaseModel):
     stage: Literal["abstract", "fulltext"] = "abstract"
     chunk_size: int = 50
+    # Human spot-check of model excludes. None = default for the review type; 0 = off.
+    spotcheck_rate: float | None = Field(default=None, ge=0, le=1)
+    spotcheck_min: int | None = Field(default=None, ge=0, le=100_000)
 
 
 class ScreeningRunUpdate(BaseModel):
@@ -254,6 +266,8 @@ class ScreeningRunOut(BaseModel):
     reviewer_name: str | None
     review_notes: str | None
     included_count: int | None = None
+    spotcheck_rate: float | None = None
+    spotcheck_min: int | None = None
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -271,6 +285,29 @@ class UploadResponseOut(BaseModel):
     duplicates_found: int
     project_id: str
     enrichment_queued: int = 0
+
+
+class ArticleCountsOut(BaseModel):
+    kept: int
+    duplicates: int
+    no_abstract: int
+    not_screened: int
+
+
+class DuplicateOut(BaseModel):
+    id: str
+    duplicate_title: str | None
+    kept_article_id: str
+    kept_title: str | None
+    match_type: str
+    similarity_score: float | None
+
+
+class DuplicateListOut(BaseModel):
+    items: list[DuplicateOut]
+    total: int
+    page: int
+    page_size: int
 
 
 class EnrichmentStatusOut(BaseModel):
@@ -293,12 +330,22 @@ class UploadDryRunOut(BaseModel):
     has_authors: int
     has_doi: int
     sample_titles: list[str]
+    suggested_source: str | None = None
 
 
 class UploadMetadata(BaseModel):
     source_label: str | None = None
     search_strategy_used: str | None = None
     limits_applied: str | None = None
+    platform: str | None = None
+    date_searched: date | None = None
+
+
+class UploadPatch(BaseModel):
+    source_label: str | None = None
+    platform: str | None = None
+    date_searched: date | None = None
+    search_strategy_used: str | None = None
 
 
 class UploadRecordOut(BaseModel):
@@ -310,6 +357,8 @@ class UploadRecordOut(BaseModel):
     source_label: str | None
     search_strategy_used: str | None
     limits_applied: str | None
+    platform: str | None = None
+    date_searched: date | None = None
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -328,6 +377,7 @@ class CriteriaHitOut(BaseModel):
 
 
 class ScreeningResultOut(BaseModel):
+    id: str  # the screening_results row; send it as `result_id` when overriding
     article_id: str
     decision: str
     confidence: float
@@ -339,6 +389,12 @@ class ScreeningResultOut(BaseModel):
     human_override: bool
     human_decision: str | None
     human_note: str | None
+    prompt_version: str | None = None
+    criteria_version: int | None = None
+    exclusion_reason: str | None = None
+    suggested_reason: str | None = None  # model-side hint; never stored as the human's choice
+    spotcheck: bool = False
+    spotcheck_verdict: str | None = None
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -356,6 +412,34 @@ class ArticleWithResultListOut(BaseModel):
 class HumanOverrideRequest(BaseModel):
     decision: Literal["include", "exclude", "uncertain"]
     note: str | None = None
+    exclusion_reason: ExclusionReason | None = None
+    # Which result to change. Optional so old clients keep working: with neither set, the
+    # abstract result is used when one exists. A reason is only required for a fulltext row.
+    result_id: str | None = None
+    stage: Literal["abstract", "fulltext"] | None = None
+
+
+class SpotcheckVerdictRequest(BaseModel):
+    verdict: Literal["confirmed", "overturned"]
+    # Only for "overturned": what the article should be. Defaults to include.
+    decision: Literal["include", "uncertain"] = "include"
+    note: str | None = None
+
+
+class SpotcheckSummaryOut(BaseModel):
+    enabled: bool
+    run_id: str | None = None
+    rate: float | None = None
+    minimum: int | None = None
+    excluded_total: int = 0
+    sample_size: int = 0
+    checked: int = 0
+    confirmed: int = 0
+    overturned: int = 0
+    estimated_miss_rate: float | None = None
+    ci_low: float | None = None
+    ci_high: float | None = None
+    advice: Literal["expand_sample"] | None = None
 
 
 class RetryFailedOut(BaseModel):
@@ -400,13 +484,15 @@ class FulltextStatusOut(BaseModel):
     unavailable: int
     error: int
     not_attempted: int
+    not_retrievable: int = 0
 
 
 class FulltextScreeningEligibilityOut(BaseModel):
-    eligible: int  # uncertain (abstract) + fulltext_status=retrieved
-    uncertain_total: int  # all uncertain from abstract screening
-    retrieved: int  # fulltext_status=retrieved among uncertain
-    unavailable: int  # fulltext_status=unavailable among uncertain
+    eligible: int  # full-text candidates with fulltext_status=retrieved
+    candidates_total: int  # abstract include or uncertain (effective, active criteria)
+    retrieved: int  # fulltext_status=retrieved among candidates
+    unavailable: int  # fulltext_status=unavailable among candidates
+    assessed: int = 0  # candidates that already have a full-text result
 
 
 # ---------------------------------------------------------------------------
@@ -423,7 +509,32 @@ class PRISMAFlowCountsOut(BaseModel):
     uncertain: int  # routed to full-text review
     fulltext_assessed: int | None  # None until any full-text result exists
     fulltext_excluded: int | None
-    studies_included: int  # abstract includes + full-text includes
+    studies_included: int  # articles whose full-text decision is include (active criteria)
+    # every abstract pass (include or uncertain); sought = assessed + not retrieved + awaiting
+    reports_sought: int = 0
+    reports_not_retrieved: int = 0  # of those, marked not retrievable
+    abstract_passed_no_fulltext: int = 0  # passed abstract, no full-text decision yet
+    fulltext_excluded_by_reason: dict[str, int] = {}
+    # Session 18.6: abstract-stage excludes by who made the final call.
+    excluded_by_automation: int = 0
+    excluded_by_human: int = 0
+    automation_excluded_spotchecked: int = 0
+
+
+class MethodsTextOut(BaseModel):
+    text: str
+    placeholders: list[str]
+
+
+class ReadinessItemOut(BaseModel):
+    key: str
+    ok: bool
+    detail: str
+    fix_url: str | None = None
+
+
+class FulltextStatusPatch(BaseModel):
+    status: Literal["not_retrievable", "pending"]
 
 
 class LabelCheckOut(BaseModel):
@@ -463,3 +574,83 @@ class BenchmarkDatasetOut(BaseModel):
     record_count: int
     relevant_count: int
     latest_run: BenchmarkRunOut | None = None
+
+
+class ActivityEventOut(BaseModel):
+    id: str
+    kind: str
+    summary: str
+    detail: dict | None = None
+    created_at: datetime
+    user_id: str | None = None
+    user_name: str | None = None
+    user_initials: str | None = None
+
+
+class ActivityEventListOut(BaseModel):
+    items: list[ActivityEventOut]
+    # Pass as `before` to fetch the next (older) page; null when there is no more.
+    next_before: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Calibration (Session 18.4)
+# ---------------------------------------------------------------------------
+
+
+class CalibrationStart(BaseModel):
+    sample_size: int = Field(default=10, ge=1, le=20)
+
+
+class CalibrationDecision(BaseModel):
+    decision: Literal["include", "exclude", "unsure"]
+
+
+class CalibrationItemOut(BaseModel):
+    """Model fields stay null until the user has decided this item."""
+
+    id: str
+    article_id: str
+    title: str
+    abstract: str | None = None
+    journal: str | None = None
+    user_decision: str | None = None
+    decided_at: datetime | None = None
+    model_decision: str | None = None
+    model_confidence: float | None = None
+    model_reasoning: str | None = None
+    criteria_hits: list[PreviewCriteriaHit] | None = None
+    agrees: bool | None = None
+
+
+class DisagreementCriterion(BaseModel):
+    criterion_id: str  # "I3" / "E1"
+    text: str
+    count: int
+
+
+class CalibrationSummary(BaseModel):
+    total: int
+    agreement: int
+    disagreements: int
+    errors: int = 0  # items the model could not assess; left out of agreement and kappa
+    kappa: float | None
+    kappa_band: str | None
+    disagreement_criteria: list[DisagreementCriterion]
+
+
+class CalibrationRoundOut(BaseModel):
+    id: str
+    project_id: str
+    criteria_id: str
+    criteria_version: int
+    created_at: datetime
+    sample_size: int
+    status: str
+    decided: int
+    kappa: float | None = None
+
+
+class CalibrationRoundDetail(CalibrationRoundOut):
+    items: list[CalibrationItemOut]
+    summary: CalibrationSummary | None = None

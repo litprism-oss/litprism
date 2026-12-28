@@ -7,6 +7,9 @@ export function useSearchRuns(projectId: string) {
     queryKey: ['searchRuns', projectId],
     queryFn: () => api.searchRuns.list(projectId),
     enabled: !!projectId,
+    // A locked run is executing; keep the workflow status current until it finishes.
+    refetchInterval: (query) =>
+      query.state.data?.some((r) => r.status === 'locked') ? 3000 : false,
   })
 }
 

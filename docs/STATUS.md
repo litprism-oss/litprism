@@ -51,17 +51,21 @@ The canonical product spec is `docs/litprism-spec-v7.md` (local only).
 | 16.1 — Auth backend | PR 13 | Supabase JWT verification, users table, project ownership, member-only routes, WebSocket auth, `/me` | ✅ Merged |
 | 16.2 — Login frontend | PR 14 | Supabase client, anonymous guest sessions, Google/GitHub linking, token on all requests, guest claim flow | ✅ Merged |
 | 16.3 — Guest limits + credits | PR 15 | Credit ledger, monthly free credits, global daily cap, guest caps, member-only UI | ⏸ Not scheduled — 17.x/18.x must not depend on it |
-| 17.1 — UI foundation | — | Design tokens + shadcn theme, Inter, shared components, ConfirmDialog | 🔍 PR open |
-| 17.2 — App shell + workflow order | — | TopNav, 5-step sidebar, phone tab bar, criteria-before-search order | ⏳ After 17.1 |
-| 17.3 — Start pages | — | Sign in, dashboard, 3-step new-review wizard, overview | ⏳ |
-| 17.4 — Find pages | — | Search builder, search progress, upload check, articles | ⏳ |
-| 17.5 — Screen + report pages | — | Criteria, screening, results, full text, PRISMA, export, labels, all states, legacy CSS removed | ⏳ |
-| 18.1 — Audit trail | — | activity_events, prompt version, overridden_by, Activity page, audit CSV | ⏳ |
-| 18.2 — Full-text reasons | — | Required exclusion reason, not-retrievable, PRISMA reasons | ⏳ |
-| 18.3 — Upload source details | — | Database, platform, date searched, string for PRISMA-S | ⏳ |
-| 18.4 — Calibrate | — | Saved pilot sample, user's call first, kappa | ⏳ |
-| 18.5 — Spot-check | — | Random sample of model excludes, verdicts, miss-rate estimate | ⏳ |
-| 18.6 — Reporting AI use | — | PRISMA automation/human split, methods text, readiness checklist | ⏳ |
+| 17.1 — UI foundation | PR 93 | Design tokens + shadcn theme, Inter, shared components, ConfirmDialog | ✅ Merged |
+| 17.2 — App shell + workflow order | PR 94 | TopNav, 5-step sidebar, phone tab bar, criteria-before-search order | ✅ Built (PR #94) |
+| 17.3 — Start pages | PR 95 | Sign in, dashboard, 3-step new-review wizard, overview | ✅ Built (PR #95) |
+| 17.4 — Find pages | — | Search builder, search progress, upload check, articles | ✅ Built (PR #96) |
+| 17.5a — Criteria + screening + results | — | Criteria editor + versions diff, screening setup/progress, results with keyboard review | ✅ Built (PR #97) |
+| 17.5b — Full text + report pages | — | Full text, PRISMA, export, labels, all states, legacy CSS removed | ✅ Built (PR #98) |
+| 18.1 — Audit trail | — | activity_events, prompt version, overridden_by, Activity page, audit CSV | ✅ Built (PR #99) |
+| 18.2 — Full-text reasons | — | Required exclusion reason, not-retrievable, PRISMA reasons | ✅ Built (PR #100) |
+| 18.3 — Upload source details | — | Database, platform, date searched, string for PRISMA-S | ✅ Built (PR #101) |
+| 18.4 — Calibrate | — | Saved pilot sample, user's call first, kappa | ✅ Built (PR #102) |
+| 18.5 — Spot-check | — | Random sample of model excludes, verdicts, miss-rate estimate | ✅ Built (PR #103) |
+| 18.6 — Reporting AI use | — | PRISMA automation/human split, methods text, readiness checklist | ✅ Built (PR #104) |
+| fix/ui-redesign-review | — | Review findings on PR #105: full-text eligibility (include + uncertain), calibration errors, 5,000 cap, stale criteria, abstract exclude, dates, complete event | ✅ Built (PR #106) |
+| infra/server | — | Backend moves from Azure to one Linux server (Oracle Cloud Always Free A1; Hetzner fallback): Docker Compose (API, worker, Redis, Caddy), cloud-init, Deploy to server workflow, DEPLOY.md | ✅ Built (PR #107) |
+| feat/sample-review | — | One-click sample review: no file downloads; creates a review with the 150 records and criteria, a guide on its Overview, and one-click compare with the authors' decisions | ✅ Built (PR #109) |
 ---
 
 
@@ -99,10 +103,14 @@ Read only the current session's doc; older ones describe superseded states.
 | 17.2 | `docs/litprism-session17.2-ui-shell.md` | `feat/ui-shell` |
 | 17.3 | `docs/litprism-session17.3-ui-start.md` | `feat/ui-start` |
 | 17.4 | `docs/litprism-session17.4-ui-find.md` | `feat/ui-find` |
-| 17.5 | `docs/litprism-session17.5-ui-screen-report.md` | `feat/ui-screen-report` |
+| 17.5a | `docs/litprism-session17.5-ui-screen-report.md` (criteria, screening, results) | `feat/ui-screen` |
+| 17.5b | `docs/litprism-session17.5-ui-screen-report.md` (full text, PRISMA, export, labels, states, cleanup) | `feat/ui-report` |
 | 18.1 | `docs/litprism-session18.1-audit-log.md` | `feat/audit-log` |
 | 18.2 | `docs/litprism-session18.2-fulltext-reasons.md` | `feat/fulltext-reasons` |
 | 18.3 | `docs/litprism-session18.3-upload-prisma-s.md` | `feat/upload-prisma-s` |
 | 18.4 | `docs/litprism-session18.4-calibrate.md` | `feat/calibrate` |
 | 18.5 | `docs/litprism-session18.5-spot-check.md` | `feat/spot-check` |
 | 18.6 | `docs/litprism-session18.6-reporting-ai.md` | `feat/reporting-ai` |
+| fix/ui-redesign-review | `docs/litprism-fix-ui-redesign-review.md` | `fix/ui-redesign-review` |
+| infra/server | `docs/litprism-infra-server.md` | `infra/server` |
+| feat/sample-review | `docs/litprism-feat-sample-review.md` | `feat/sample-review` |

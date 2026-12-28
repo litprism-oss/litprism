@@ -1,141 +1,100 @@
-import { useRef } from 'react'
+import { useId, useRef } from 'react'
+import { Plus, X } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 
 interface CriterionListProps {
-  label: string
+  title: string
+  prefix: 'I' | 'E'
   items: string[]
   onChange: (items: string[]) => void
-  type: 'inclusion' | 'exclusion'
+  /** Index of an item that is empty after a save attempt. */
+  invalidIndex?: number | null
 }
 
-export function CriterionList({ label, items, onChange, type }: CriterionListProps) {
-  const addBtnRef = useRef<HTMLButtonElement>(null)
+/** One column of criteria: id chip, editable text, remove button. */
+export function CriterionList({ title, prefix, items, onChange, invalidIndex }: CriterionListProps) {
+  const listRef = useRef<HTMLUListElement>(null)
+  const headingId = useId()
+  const noun = prefix === 'I' ? 'inclusion' : 'exclusion'
 
   function update(index: number, value: string) {
-    const next = [...items]
-    next[index] = value
-    onChange(next)
-  }
-
-  function remove(index: number) {
-    onChange(items.filter((_, i) => i !== index))
+    onChange(items.map((item, i) => (i === index ? value : item)))
   }
 
   function add() {
     onChange([...items, ''])
-    // Focus the new input on the next render tick
-    setTimeout(() => {
-      const inputs = document.querySelectorAll<HTMLInputElement>(
-        `[data-criterion-list="${type}"] input`,
-      )
-      inputs[inputs.length - 1]?.focus()
-    }, 0)
+    // Focus the new input once it has rendered.
+    requestAnimationFrame(() => {
+      const inputs = listRef.current?.querySelectorAll<HTMLInputElement>('input')
+      inputs?.[inputs.length - 1]?.focus()
+    })
   }
 
-  const borderColor = type === 'inclusion' ? '#639922' : '#791F1F'
-  const addLabel = type === 'inclusion' ? 'Add inclusion criterion' : 'Add exclusion criterion'
-
   return (
-    <div style={{ marginBottom: '24px' }}>
-      <p
-        style={{
-          fontSize: '12px',
-          fontWeight: 500,
-          color: 'var(--color-text-secondary)',
-          marginBottom: '8px',
-        }}
-      >
-        {label}
-      </p>
-      <div
-        data-criterion-list={type}
-        style={{ borderLeft: `2px solid ${borderColor}`, paddingLeft: '12px' }}
-      >
-        {items.map((item, i) => (
-          <div
-            key={i}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              padding: '7px 0',
-              borderBottom: '0.5px solid var(--color-border-tertiary)',
-            }}
-          >
-            <input
-              value={item}
-              onChange={(e) => update(i, e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault()
-                  add()
-                }
-              }}
-              style={{
-                flex: 1,
-                fontSize: '13px',
-                border: 'none',
-                background: 'transparent',
-                color: 'var(--color-text-primary)',
-                outline: 'none',
-                padding: '0',
-              }}
-              onFocus={(e) => {
-                e.currentTarget.style.background = 'var(--color-background-secondary)'
-                e.currentTarget.style.borderRadius = 'var(--border-radius-md)'
-                e.currentTarget.style.padding = '2px 6px'
-              }}
-              onBlur={(e) => {
-                e.currentTarget.style.background = 'transparent'
-                e.currentTarget.style.borderRadius = '0'
-                e.currentTarget.style.padding = '0'
-              }}
-              placeholder="Enter criterion…"
-            />
-            <button
-              onClick={() => remove(i)}
-              style={{
-                fontSize: '12px',
-                color: 'var(--color-text-tertiary)',
-                cursor: 'pointer',
-                padding: '2px 4px',
-                border: 'none',
-                background: 'none',
-                flexShrink: 0,
-              }}
-              onMouseEnter={(e) =>
-                (e.currentTarget.style.color = 'var(--color-text-primary)')
-              }
-              onMouseLeave={(e) =>
-                (e.currentTarget.style.color = 'var(--color-text-tertiary)')
-              }
-              aria-label="Remove criterion"
-            >
-              ✕
-            </button>
-          </div>
-        ))}
-      </div>
-      <button
-        ref={addBtnRef}
-        onClick={add}
-        style={{
-          fontSize: '12px',
-          color: 'var(--color-text-secondary)',
-          background: 'none',
-          border: 'none',
-          cursor: 'pointer',
-          padding: '6px 0',
-          marginTop: '4px',
-        }}
-        onMouseEnter={(e) =>
-          (e.currentTarget.style.color = 'var(--color-text-primary)')
-        }
-        onMouseLeave={(e) =>
-          (e.currentTarget.style.color = 'var(--color-text-secondary)')
-        }
-      >
-        + {addLabel}
-      </button>
-    </div>
+    <section aria-labelledby={headingId} className="rounded-xl border border-line bg-surface p-4">
+      <h2 id={headingId} className="mb-3 text-base font-semibold text-ink">
+        {title}
+      </h2>
+      {items.length === 0 && (
+        <p className="mb-3 text-[13px] text-text-2">
+          {prefix === 'I'
+            ? 'Add at least one. An article must meet every one of these to be included.'
+            : 'Optional. An article that meets any of these is excluded.'}
+        </p>
+      )}
+      <ul ref={listRef} className="space-y-2">
+        {items.map((item, i) => {
+          const errorId = `${headingId}-err-${i}`
+          const invalid = invalidIndex === i
+          return (
+            <li key={i} className="flex items-start gap-2">
+              <span
+                aria-hidden="true"
+                className="mt-2 inline-flex h-6 min-w-8 items-center justify-center rounded-md bg-muted px-1.5 text-xs font-semibold text-text-2 tabular-nums"
+              >
+                {prefix}
+                {i + 1}
+              </span>
+              <div className="min-w-0 flex-1">
+                <input
+                  value={item}
+                  aria-label={`${prefix === 'I' ? 'Inclusion' : 'Exclusion'} criterion ${prefix}${i + 1}`}
+                  aria-invalid={invalid || undefined}
+                  aria-describedby={invalid ? errorId : undefined}
+                  onChange={(e) => update(i, e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      add()
+                    }
+                  }}
+                  placeholder={
+                    prefix === 'I' ? 'e.g. Adults aged 18 or over' : 'e.g. Animal or in-vitro studies'
+                  }
+                  className="min-h-10 w-full rounded-lg border border-line-strong bg-surface px-3 text-sm text-ink outline-none placeholder:text-text-3 focus-visible:ring-2 focus-visible:ring-ring aria-invalid:border-error-line"
+                />
+                {invalid && (
+                  <p id={errorId} className="mt-1 text-xs text-error-fg">
+                    Write the criterion, or remove this row.
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => onChange(items.filter((_, idx) => idx !== i))}
+                aria-label={`Remove ${noun} criterion ${prefix}${i + 1}`}
+                className="inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-md text-text-3 outline-none hover:bg-muted hover:text-ink focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <X className="size-4" aria-hidden="true" />
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+      <Button type="button" variant="ghost" size="sm" className="mt-3 text-primary" onClick={add}>
+        <Plus aria-hidden="true" />
+        Add {noun} criterion
+      </Button>
+    </section>
   )
 }

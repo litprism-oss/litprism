@@ -6,8 +6,10 @@ import re
 import httpx
 from config import settings
 from db.models import Article
-from sqlalchemy import select
+from sqlalchemy import or_
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from services.screening import active_criteria_id, fulltext_candidates_stmt
 
 logger = logging.getLogger(__name__)
 
@@ -20,12 +22,15 @@ async def retrieve_fulltext_for_project(
     project_id: str,
     db: AsyncSession,
 ) -> dict[str, int]:
-    """Retrieve full text for all articles in a project that haven't been attempted yet."""
+    """Retrieve full text for full-text candidates that haven't been attempted yet.
+
+    Candidates are articles that passed abstract screening (effective decision include or
+    uncertain) under the active criteria.
+    """
     result = await db.execute(
-        select(Article).where(
-            Article.project_id == project_id,
+        fulltext_candidates_stmt(project_id, await active_criteria_id(project_id, db)).where(
             Article.fulltext_text.is_(None),
-            Article.fulltext_status.in_([None, "pending"]),
+            or_(Article.fulltext_status.is_(None), Article.fulltext_status == "pending"),
         )
     )
     articles = result.scalars().all()

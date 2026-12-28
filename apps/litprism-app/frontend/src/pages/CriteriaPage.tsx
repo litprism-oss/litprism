@@ -1,155 +1,201 @@
-import { useState, useEffect } from 'react'
-import { useParams } from 'react-router-dom'
-import { useCriteria, useCriteriaHistory, useCreateCriteria } from '@/hooks/useCriteria'
+import { useEffect, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { toast } from 'sonner'
+import { useCriteria, useCriteriaHistory, useCreateCriteria, useStaleCount } from '@/hooks/useCriteria'
+import { useProject } from '@/hooks/useProjects'
 import { CriterionList } from '@/components/criteria/CriterionList'
-import { CriteriaVersionHistory } from '@/components/criteria/CriteriaVersionHistory'
+import { PageHeader } from '@/components/common/PageHeader'
+import { Banner } from '@/components/common/Banner'
+import { Skeleton } from '@/components/common/Skeleton'
+import { Button } from '@/components/ui/button'
+import { RECOMMENDED_THRESHOLD } from '@/lib/reviewTypes'
 
 export function CriteriaPage() {
-  const { projectId } = useParams<{ projectId: string }>()
-  const pid = projectId ?? ''
+  const { projectId = '' } = useParams()
+  const base = `/projects/${projectId}`
 
-  const { data: active } = useCriteria(pid)
-  const { data: history } = useCriteriaHistory(pid)
-  const createCriteria = useCreateCriteria(pid)
+  const { data: active, isLoading } = useCriteria(projectId)
+  const { data: history } = useCriteriaHistory(projectId)
+  const { data: stale } = useStaleCount(projectId)
+  const { data: project } = useProject(projectId)
+  const createCriteria = useCreateCriteria(projectId)
 
   const [inclusion, setInclusion] = useState<string[]>([])
   const [exclusion, setExclusion] = useState<string[]>([])
-  const [isDirty, setIsDirty] = useState(false)
-  const [toast, setToast] = useState<string | null>(null)
+  const [threshold, setThreshold] = useState(0.9)
+  const [dirty, setDirty] = useState(false)
+  const [showErrors, setShowErrors] = useState(false)
 
-  // Pre-fill from the active criteria on load and when a new version becomes active.
-  // Done during render, as React recommends for state that follows other data.
+  // Pre-fill from the active version on load and whenever a new version becomes active.
   const [loadedId, setLoadedId] = useState<string | null>(null)
   if (active && active.id !== loadedId) {
     setLoadedId(active.id)
     setInclusion(active.inclusion)
     setExclusion(active.exclusion)
-    setIsDirty(false)
+    setThreshold(active.uncertain_threshold)
+    setDirty(false)
+    setShowErrors(false)
   }
 
-  // Warn on navigation away with unsaved changes
   useEffect(() => {
-    if (!isDirty) return
+    if (!dirty) return
     const handler = (e: BeforeUnloadEvent) => {
       e.preventDefault()
       e.returnValue = ''
     }
     window.addEventListener('beforeunload', handler)
     return () => window.removeEventListener('beforeunload', handler)
-  }, [isDirty])
+  }, [dirty])
 
-  function handleInclusionChange(items: string[]) {
-    setInclusion(items)
-    setIsDirty(true)
-  }
+  const recommended = RECOMMENDED_THRESHOLD[project?.review_type ?? 'systematic']
+  const nextVersion = (history?.reduce((m, c) => Math.max(m, c.version), 0) ?? 0) + 1
+  const hasActive = !!active
+  const emptyInclusion = inclusion.findIndex((s) => !s.trim())
+  const emptyExclusion = exclusion.findIndex((s) => !s.trim())
+  const noInclusion = inclusion.length === 0
+  const problem = noInclusion
+    ? 'Add at least one inclusion criterion.'
+    : emptyInclusion >= 0 || emptyExclusion >= 0
+      ? 'Fill in or remove the empty criteria.'
+      : null
+  const alreadyScreened = (stale?.total_articles ?? 0) - (stale?.unscreened ?? 0)
 
-  function handleExclusionChange(items: string[]) {
-    setExclusion(items)
-    setIsDirty(true)
-  }
-
-  async function handleSave() {
-    const cleanInclusion = inclusion.map((s) => s.trim()).filter(Boolean)
-    const cleanExclusion = exclusion.map((s) => s.trim()).filter(Boolean)
-    try {
-      await createCriteria.mutateAsync({ inclusion: cleanInclusion, exclusion: cleanExclusion })
-      setInclusion(cleanInclusion)
-      setExclusion(cleanExclusion)
-      setIsDirty(false)
-      setToast('Criteria saved — new version created.')
-      setTimeout(() => setToast(null), 3000)
-    } catch (err) {
-      setToast(err instanceof Error ? err.message : 'Failed to save criteria.')
-      setTimeout(() => setToast(null), 4000)
+  function edit<T>(setter: (v: T) => void) {
+    return (v: T) => {
+      setter(v)
+      setDirty(true)
     }
   }
 
-  const cleanInclusion = inclusion.map((s) => s.trim()).filter(Boolean)
-  const saveDisabled = cleanInclusion.length === 0 || !isDirty || createCriteria.isPending
+  async function handleSave() {
+    if (problem) {
+      setShowErrors(true)
+      return
+    }
+    try {
+      await createCriteria.mutateAsync({
+        inclusion: inclusion.map((s) => s.trim()),
+        exclusion: exclusion.map((s) => s.trim()),
+        uncertain_threshold: threshold,
+      })
+      toast.success(`Saved as version ${nextVersion}. Earlier versions are kept.`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't save the criteria. Nothing was changed.")
+    }
+  }
+
+  if (isLoading) {
+    return (
+      <div role="status" aria-label="Loading criteria">
+        <Skeleton className="mb-6 h-9 w-72" />
+        <div className="grid gap-4 lg:grid-cols-2">
+          <Skeleton className="h-56" />
+          <Skeleton className="h-56" />
+        </div>
+      </div>
+    )
+  }
 
   return (
-    <div style={{ padding: '24px 32px', maxWidth: 680, position: 'relative' }}>
-      {/* Toast */}
-      {toast && (
-        <div
-          style={{
-            position: 'fixed',
-            bottom: '24px',
-            right: '24px',
-            background: 'var(--color-text-primary)',
-            color: 'var(--color-background-primary)',
-            fontSize: '13px',
-            padding: '10px 16px',
-            borderRadius: 'var(--border-radius-md)',
-            zIndex: 1000,
-          }}
-        >
-          {toast}
+    <div>
+      <PageHeader
+        title="Eligibility criteria"
+        description="Say what makes an article belong in your review. The model checks each article against these, and shows the quote it relied on."
+        badge={
+          hasActive ? (
+            <span className="rounded-full bg-accent-soft-2 px-2.5 py-1 text-xs font-medium text-include-fg">
+              Version {active.version} · active
+            </span>
+          ) : undefined
+        }
+        actions={
+          <>
+            {hasActive && (
+              <Button asChild variant="outline">
+                <Link to={`${base}/criteria/history`}>Version history</Link>
+              </Button>
+            )}
+            {hasActive && (project?.article_count ?? 0) > 0 && (
+              <Button asChild variant="outline">
+                <Link to={`${base}/calibrate`}>Calibrate on 10 articles</Link>
+              </Button>
+            )}
+            <Button onClick={handleSave} disabled={createCriteria.isPending || (hasActive && !dirty)} className="min-h-11">
+              {createCriteria.isPending ? 'Saving…' : hasActive ? `Save as version ${nextVersion}` : 'Save criteria'}
+            </Button>
+          </>
+        }
+      />
+
+      <div className="space-y-4">
+        {showErrors && problem && (
+          <Banner tone="error" title="Can't save yet">
+            {problem}
+          </Banner>
+        )}
+        {hasActive && dirty && alreadyScreened > 0 && (
+          <Banner tone="info" title={`${alreadyScreened.toLocaleString()} articles are already screened`}>
+            Saving makes a new version. Those results stay, but they will be marked out of date until
+            you re-screen them.
+          </Banner>
+        )}
+
+        <div className="grid gap-4 lg:grid-cols-2">
+          <CriterionList
+            title="Include if all are true"
+            prefix="I"
+            items={inclusion}
+            onChange={edit(setInclusion)}
+            invalidIndex={showErrors && emptyInclusion >= 0 ? emptyInclusion : null}
+          />
+          <CriterionList
+            title="Exclude if any is true"
+            prefix="E"
+            items={exclusion}
+            onChange={edit(setExclusion)}
+            invalidIndex={showErrors && emptyExclusion >= 0 ? emptyExclusion : null}
+          />
         </div>
-      )}
 
-      {/* Header */}
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginBottom: '8px',
-        }}
-      >
-        <span
-          style={{
-            fontSize: '16px',
-            fontWeight: 500,
-            color: 'var(--color-text-primary)',
-          }}
-        >
-          Eligibility criteria
-        </span>
-        <button
-          onClick={handleSave}
-          disabled={saveDisabled}
-          style={{
-            background: saveDisabled ? 'var(--color-border-tertiary)' : 'var(--color-text-primary)',
-            color: saveDisabled
-              ? 'var(--color-text-tertiary)'
-              : 'var(--color-background-primary)',
-            border: 'none',
-            padding: '7px 16px',
-            borderRadius: 'var(--border-radius-md)',
-            fontSize: '13px',
-            cursor: saveDisabled ? 'not-allowed' : 'pointer',
-          }}
-        >
-          {createCriteria.isPending ? 'Saving…' : 'Save criteria'}
-        </button>
+        <section aria-labelledby="threshold-h" className="rounded-xl border border-line bg-surface p-4">
+          <h2 id="threshold-h" className="text-base font-semibold text-ink">
+            When should the model say uncertain?
+          </h2>
+          <p className="mt-1 text-[13px] text-text-2">
+            Uncertain articles are kept, never excluded. They wait for you. A higher setting sends
+            more articles to you; a lower one lets the model decide more on its own.
+          </p>
+          <div className="mt-4 flex items-center gap-3">
+            <span className="text-xs text-text-2">More automatic</span>
+            <input
+              type="range"
+              min={0.5}
+              max={1}
+              step={0.05}
+              value={threshold}
+              aria-label="Confidence needed before the model decides on its own"
+              aria-valuetext={`${Math.round(threshold * 100)} percent`}
+              onChange={(e) => edit(setThreshold)(Number(e.target.value))}
+              className="h-11 flex-1 cursor-pointer accent-primary"
+            />
+            <span className="text-xs text-text-2">Safer</span>
+          </div>
+          <p className="mt-1 text-[13px] text-text-2" role="status">
+            Now: <strong className="text-ink tabular-nums">{Math.round(threshold * 100)}%</strong>{' '}
+            confidence needed. Recommended for this kind of review:{' '}
+            <strong className="text-ink tabular-nums">{Math.round(recommended * 100)}%</strong>.
+            {Math.abs(threshold - recommended) > 0.001 && (
+              <button
+                type="button"
+                onClick={() => edit(setThreshold)(recommended)}
+                className="ml-2 cursor-pointer text-primary underline outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                Use recommended
+              </button>
+            )}
+          </p>
+        </section>
       </div>
-
-      <p
-        style={{
-          fontSize: '12px',
-          color: 'var(--color-text-secondary)',
-          marginBottom: '20px',
-        }}
-      >
-        Saving creates a new version — previous versions are preserved in the history below.
-      </p>
-
-      <CriterionList
-        label="Inclusion criteria"
-        items={inclusion}
-        onChange={handleInclusionChange}
-        type="inclusion"
-      />
-
-      <CriterionList
-        label="Exclusion criteria"
-        items={exclusion}
-        onChange={handleExclusionChange}
-        type="exclusion"
-      />
-
-      <CriteriaVersionHistory versions={history ?? []} />
     </div>
   )
 }

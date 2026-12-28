@@ -1,398 +1,224 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { useMutation } from '@tanstack/react-query'
-import { useCriteria } from '@/hooks/useCriteria'
+import { Clock, FileText, ListChecks } from 'lucide-react'
+import { toast } from 'sonner'
+import { useCriteria, useStaleCount } from '@/hooks/useCriteria'
 import { useArticles } from '@/hooks/useArticles'
 import { useStartScreening } from '@/hooks/useScreening'
+import { useProject } from '@/hooks/useProjects'
+import { SPOTCHECK_OPTIONS, recommendedSpotcheck } from '@/lib/spotcheck'
 import { api } from '@/lib/api'
-import type { ArticleOut, ScreeningPreviewResult } from '@/lib/types'
+import { Banner } from '@/components/common/Banner'
+import { Skeleton } from '@/components/common/Skeleton'
+import { Button } from '@/components/ui/button'
+import { DecisionBadge } from './DecisionBadge'
+import { CriteriaHitRow } from './CriteriaHitRow'
+import type { CriteriaHitOut, ScreeningPreviewResult } from '@/lib/types'
 
-interface Props {
-  projectId: string
-}
+const asHit = (h: ScreeningPreviewResult['criteria_hits'][number]): CriteriaHitOut => ({
+  ...h,
+  quote_location: null,
+})
 
-const DECISION_COLORS: Record<string, string> = {
-  include: '#639922',
-  exclude: '#791F1F',
-  uncertain: '#633806',
-}
-
-const DECISION_BG: Record<string, string> = {
-  include: '#EAF3DE',
-  exclude: '#F5E0E0',
-  uncertain: '#F5EDE0',
-}
-
-const SOURCE_COLOURS: Record<string, { bg: string; text: string }> = {
-  pubmed:          { bg: '#E6F1FB', text: '#0C447C' },
-  europepmc:       { bg: '#E1F5EE', text: '#085041' },
-  semanticscholar: { bg: '#EEEDFE', text: '#3C3489' },
-  upload:          { bg: '#F1EFE8', text: '#444441' },
-}
-const SOURCE_LABELS: Record<string, string> = {
-  pubmed: 'PubMed', europepmc: 'Europe PMC', semanticscholar: 'Semantic Scholar', upload: 'Upload',
-}
-
-function formatAuthors(authors: ArticleOut['authors']): string {
-  if (!authors || authors.length === 0) return ''
-  const names = authors.slice(0, 3).map((a) => `${a.fore_name ? a.fore_name[0] + ' ' : ''}${a.last_name}`)
-  return authors.length > 3 ? names.join(', ') + ' et al.' : names.join(', ')
-}
-
-function PreviewResultCard({ result, article }: { result: ScreeningPreviewResult; article: ArticleOut | undefined }) {
-  const [abstractOpen, setAbstractOpen] = useState(false)
-  const [hitsOpen, setHitsOpen] = useState(false)
-  const color = DECISION_COLORS[result.decision] ?? 'var(--color-text-secondary)'
-  const bg = DECISION_BG[result.decision] ?? 'var(--color-background-secondary)'
-
-  const sourceColour = SOURCE_COLOURS[article?.source ?? 'upload'] ?? SOURCE_COLOURS.upload
-  const sourceLabel = SOURCE_LABELS[article?.source ?? 'upload'] ?? (article?.source ?? '')
-  const year = article?.publication_year ?? (article?.pub_date ? article.pub_date.slice(0, 4) : null)
-  const authorStr = article ? formatAuthors(article.authors) : ''
-  const meta = [authorStr, article?.journal, year].filter(Boolean).join(' · ')
-
+function PreviewCard({ result, title }: { result: ScreeningPreviewResult; title: string }) {
   return (
-    <div
-      style={{
-        border: '0.5px solid var(--color-border-secondary)',
-        borderRadius: 'var(--border-radius-md)',
-        marginBottom: '8px',
-        overflow: 'hidden',
-      }}
-    >
-      {/* Article section — ArticleRow style */}
-      <div style={{ padding: '12px 14px', borderBottom: '0.5px solid var(--color-border-tertiary)' }}>
-        <p style={{ fontSize: '13px', fontWeight: 500, color: 'var(--color-text-primary)', marginBottom: '4px', lineHeight: 1.4 }}>
-          {article?.title ?? result.article_id}
-        </p>
-        <div style={{ fontSize: '12px', color: 'var(--color-text-secondary)', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-          <span style={{ fontSize: '11px', padding: '1px 7px', borderRadius: '99px', background: sourceColour.bg, color: sourceColour.text }}>
-            {sourceLabel}
-          </span>
-          {meta && <span>{meta}</span>}
-          {article?.pmid && (
-            <a href={`https://pubmed.ncbi.nlm.nih.gov/${article.pmid}/`} target="_blank" rel="noreferrer"
-              style={{ fontSize: '11px', color: '#378ADD', textDecoration: 'none' }}>
-              PMID {article.pmid} ↗
-            </a>
-          )}
-          {article?.doi && (
-            <a href={`https://doi.org/${article.doi}`} target="_blank" rel="noreferrer"
-              style={{ fontSize: '11px', color: '#378ADD', textDecoration: 'none' }}>
-              DOI ↗
-            </a>
-          )}
-          {article?.abstract && (
-            <button
-              onClick={() => setAbstractOpen((v) => !v)}
-              style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
-            >
-              {abstractOpen ? 'Hide abstract' : 'Show abstract'}
-            </button>
-          )}
-        </div>
-        {abstractOpen && article?.abstract && (
-          <p style={{ fontSize: '12px', color: 'var(--color-text-secondary)', lineHeight: 1.6, marginTop: '8px', paddingTop: '8px', borderTop: '0.5px solid var(--color-border-tertiary)' }}>
-            {article.abstract}
-          </p>
-        )}
+    <li className="rounded-xl border border-line bg-surface p-4">
+      <p className="font-medium text-ink">{title}</p>
+      <div className="mt-2">
+        <DecisionBadge decision={result.decision} confidence={result.confidence} />
       </div>
-
-      {/* Decision section */}
-      <div style={{ padding: '10px 14px', background: 'var(--color-background-secondary)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
-          <span
-            style={{
-              fontSize: '11px', fontWeight: 600, padding: '2px 8px', borderRadius: '99px',
-              background: bg, color, textTransform: 'uppercase', letterSpacing: '0.04em',
-            }}
-          >
-            {result.decision}
-          </span>
-          <span style={{ fontSize: '11px', color: 'var(--color-text-tertiary)' }}>
-            {Math.round(result.confidence * 100)}% confidence
-          </span>
-        </div>
-        <p style={{ fontSize: '12px', color: 'var(--color-text-secondary)', margin: '0 0 6px', lineHeight: 1.5 }}>
-          {result.reasoning}
-        </p>
-        {result.criteria_hits.length > 0 && (
-          <button
-            onClick={() => setHitsOpen((v) => !v)}
-            style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
-          >
-            {hitsOpen ? '▲ Hide' : '▼ Show'} criterion hits ({result.criteria_hits.length})
-          </button>
-        )}
-        {hitsOpen && (
-          <div style={{ marginTop: '8px' }}>
+      <p className="mt-2 text-[13px] text-text-2">{result.reasoning}</p>
+      {result.criteria_hits.length > 0 && (
+        <details className="mt-2">
+          <summary className="cursor-pointer text-[13px] text-primary">
+            Show the evidence ({result.criteria_hits.length})
+          </summary>
+          <ul className="mt-1">
             {result.criteria_hits.map((hit, i) => (
-              <div key={i} style={{ fontSize: '11px', padding: '6px 8px', background: 'var(--color-background-primary)', borderRadius: 'var(--border-radius-md)', marginBottom: '4px', lineHeight: 1.5 }}>
-                <span style={{ fontWeight: 600, color: hit.criterion_type === 'inclusion' ? '#639922' : '#791F1F', marginRight: '6px' }}>
-                  {hit.criterion_type === 'inclusion' ? 'INC' : 'EXC'}
-                </span>
-                <span style={{ color: 'var(--color-text-secondary)' }}>{hit.criterion}</span>
-                <span style={{ marginLeft: '6px', color: 'var(--color-text-tertiary)' }}>→ {hit.assessment}</span>
-                {hit.supporting_quote && (
-                  <p style={{ margin: '4px 0 0', color: 'var(--color-text-tertiary)', fontStyle: 'italic' }}>
-                    "{hit.supporting_quote}"
-                  </p>
-                )}
-              </div>
+              <CriteriaHitRow key={i} hit={asHit(hit)} />
             ))}
-          </div>
-        )}
-      </div>
-    </div>
+          </ul>
+        </details>
+      )}
+    </li>
   )
 }
 
-export function ScreeningSetupForm({ projectId }: Props) {
-  const navigate = useNavigate()
-  const { data: criteria, isLoading: criteriaLoading } = useCriteria(projectId)
+/** Step 1 of a run: confirm what will be screened, then start. */
+export function ScreeningSetupForm({ projectId }: { projectId: string }) {
+  const base = `/projects/${projectId}`
+  const { data: criteria, isLoading } = useCriteria(projectId)
+  const { data: stale } = useStaleCount(projectId)
   const { data: articlesPage } = useArticles(projectId, { page: 1, page_size: 50 })
   const startScreening = useStartScreening(projectId)
-
-  const [reviewerName, setReviewerName] = useState('')
-  const [notes, setNotes] = useState('')
-  const [previewResults, setPreviewResults] = useState<ScreeningPreviewResult[] | null>(null)
-
-  const totalArticles = articlesPage?.total ?? 0
-  const estimatedMinutes = Math.ceil(totalArticles / 60)
-  const estimatedCost = (totalArticles * 0.0015).toFixed(2)
+  const [preview, setPreview] = useState<ScreeningPreviewResult[] | null>(null)
+  const { data: project } = useProject(projectId)
+  const recommended = recommendedSpotcheck(project?.review_type)
+  const [chosen, setChosen] = useState<string | null>(null)
+  const spot = SPOTCHECK_OPTIONS.find((o) => o.key === (chosen ?? recommended)) ?? SPOTCHECK_OPTIONS[0]
 
   const previewMutation = useMutation({
     mutationFn: async () => {
       if (!criteria || !articlesPage) throw new Error('Missing criteria or articles')
-      const pool = [...articlesPage.items]
-      for (let i = pool.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [pool[i], pool[j]] = [pool[j], pool[i]]
-      }
-      const articles = pool.slice(0, 5).map((a) => ({
-        id: a.id,
-        title: a.title,
-        abstract: a.abstract,
-      }))
+      const pool = [...articlesPage.items].sort(() => Math.random() - 0.5).slice(0, 5)
       return api.screening.preview(projectId, {
         criteria: { inclusion: criteria.inclusion, exclusion: criteria.exclusion },
-        articles,
+        articles: pool.map((a) => ({ id: a.id, title: a.title, abstract: a.abstract })),
       })
     },
-    onSuccess: (data) => setPreviewResults(data),
+    onSuccess: setPreview,
+    onError: (err) => toast.error(err.message),
   })
 
-  function handleStart() {
-    startScreening.mutate({})
+  if (isLoading) {
+    return <Skeleton className="h-64" />
   }
-
-  if (criteriaLoading) {
+  if (!criteria || criteria.inclusion.length === 0) {
     return (
-      <div style={{ padding: '24px', color: 'var(--color-text-secondary)', fontSize: '13px' }}>
-        Loading…
-      </div>
+      <Banner
+        tone="warning"
+        title="Write your criteria first"
+        action={
+          <Button asChild size="sm">
+            <Link to={`${base}/criteria`}>Go to criteria</Link>
+          </Button>
+        }
+      >
+        The model needs your inclusion and exclusion criteria to screen. Nothing has been sent yet.
+      </Banner>
     )
   }
 
-  const noCriteria = !criteria || (criteria.inclusion.length === 0 && criteria.exclusion.length === 0)
+  const total = stale?.total_articles ?? articlesPage?.total ?? 0
+  const toScreen = stale?.unscreened ?? total
+  const outOfDate = stale?.stale_results ?? 0
+  const minutes = Math.max(1, Math.ceil(toScreen / 60))
 
   return (
-    <div style={{ padding: '24px', maxWidth: '600px' }}>
-      <p style={{ fontSize: '15px', fontWeight: 500, color: 'var(--color-text-primary)', marginBottom: '4px' }}>
-        Start abstract screening
-      </p>
+    <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
+      <section aria-labelledby="which-h" className="rounded-xl border border-line bg-surface p-5">
+        <h2 id="which-h" className="text-lg font-semibold text-ink">
+          Which articles?
+        </h2>
+        <p className="mt-1 text-[13px] text-text-2">
+          LitPrism screens every article that has no decision under the current criteria. Decisions you
+          already made or changed are never overwritten.
+        </p>
+        <dl className="mt-4 divide-y divide-line rounded-lg border border-line">
+          <div className="flex items-center justify-between px-4 py-3">
+            <dt>Not screened with version {criteria.version}</dt>
+            <dd className="font-semibold tabular-nums">{toScreen.toLocaleString()}</dd>
+          </div>
+          <div className="flex items-center justify-between px-4 py-3">
+            <dt className="text-text-2">
+              Of these, decided earlier with an older version of the criteria
+            </dt>
+            <dd className="tabular-nums text-text-2">{outOfDate.toLocaleString()}</dd>
+          </div>
+          <div className="flex items-center justify-between px-4 py-3">
+            <dt className="text-text-2">All articles in this review</dt>
+            <dd className="tabular-nums text-text-2">{total.toLocaleString()}</dd>
+          </div>
+        </dl>
+        <p className="mt-3 text-[13px] text-text-2">
+          Stage: <strong className="text-ink">Abstracts</strong> · Criteria:{' '}
+          <strong className="text-ink">version {criteria.version}</strong> (
+          {criteria.inclusion.length} include, {criteria.exclusion.length} exclude) ·{' '}
+          <Link to={`${base}/criteria`} className="text-primary underline">
+            Change criteria
+          </Link>
+        </p>
 
-      {noCriteria ? (
-        <div
-          style={{
-            marginTop: '16px',
-            padding: '12px 16px',
-            background: 'var(--color-background-secondary)',
-            borderRadius: 'var(--border-radius-md)',
-            fontSize: '13px',
-            color: 'var(--color-text-secondary)',
-          }}
-        >
-          No active criteria found.{' '}
-          <button
-            onClick={() => navigate(`/projects/${projectId}/criteria`)}
-            style={{
-              background: 'none',
-              border: 'none',
-              cursor: 'pointer',
-              color: 'var(--color-text-primary)',
-              textDecoration: 'underline',
-              fontSize: '13px',
-              padding: 0,
+        <div className="mt-5 border-t border-line pt-4">
+          <label htmlFor="spotcheck" className="font-semibold text-ink">
+            Human spot-check
+          </label>
+          <p className="mt-1 text-[13px] text-text-2">
+            With the model as one reviewer, you check a random sample of what it excluded. After
+            screening you confirm each one or move it to include, and the review reports how many were
+            wrong.
+          </p>
+          <select
+            id="spotcheck"
+            value={spot.key}
+            onChange={(e) => setChosen(e.target.value)}
+            className="mt-2 min-h-11 w-full rounded-lg border border-line-strong bg-surface px-2 text-sm text-ink sm:w-auto"
+          >
+            {SPOTCHECK_OPTIONS.map((o) => (
+              <option key={o.key} value={o.key}>
+                {o.label}
+                {o.key === recommended ? ' (recommended)' : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="mt-5 border-t border-line pt-4">
+          <h3 className="font-semibold text-ink">Not sure the criteria work yet?</h3>
+          <p className="mt-1 text-[13px] text-text-2">
+            Try them on 5 random articles first. Nothing is saved.
+          </p>
+          <Button
+            variant="outline"
+            className="mt-2 min-h-11"
+            disabled={previewMutation.isPending || !articlesPage?.items.length}
+            onClick={() => {
+              setPreview(null)
+              previewMutation.mutate()
             }}
           >
-            Set up criteria first →
-          </button>
+            {previewMutation.isPending ? 'Trying 5 articles…' : 'Try on 5 articles'}
+          </Button>
+          {preview && (
+            <ul className="mt-4 space-y-3" aria-label="Preview results">
+              {preview.map((r) => (
+                <PreviewCard
+                  key={r.article_id}
+                  result={r}
+                  title={articlesPage?.items.find((a) => a.id === r.article_id)?.title ?? 'Article'}
+                />
+              ))}
+            </ul>
+          )}
         </div>
-      ) : (
-        <>
-          <p style={{ fontSize: '12px', color: 'var(--color-text-secondary)', marginBottom: '20px' }}>
-            Using criteria v{criteria.version} · {criteria.inclusion.length} inclusion · {criteria.exclusion.length} exclusion{' '}
-            <button
-              onClick={() => navigate(`/projects/${projectId}/criteria`)}
-              style={{
-                background: 'none',
-                border: 'none',
-                cursor: 'pointer',
-                color: 'var(--color-text-secondary)',
-                textDecoration: 'underline',
-                fontSize: '12px',
-                padding: 0,
-              }}
-            >
-              Change →
-            </button>
+      </section>
+
+      <aside aria-label="Before you start" className="h-fit rounded-xl border border-line bg-surface p-5">
+        <p className="text-xs font-semibold tracking-[0.04em] text-text-2 uppercase">Before you start</p>
+        <ul className="mt-3 space-y-3 text-[13px] text-text-2">
+          <li className="flex gap-2">
+            <ListChecks className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            {toScreen.toLocaleString()} {toScreen === 1 ? 'article' : 'articles'} will be sent to the
+            model.
+          </li>
+          <li className="flex gap-2">
+            <Clock className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            About {minutes} {minutes === 1 ? 'minute' : 'minutes'}. You can leave this page; it keeps
+            going.
+          </li>
+          <li className="flex gap-2">
+            <FileText className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            For every article we keep the decision, a quote from the abstract and the criteria version.
+            Unsure articles are kept for you.
+          </li>
+        </ul>
+        {startScreening.isError && (
+          <p role="alert" className="mt-3 text-[13px] text-error-fg">
+            {startScreening.error.message}. Nothing was started.
           </p>
-
-          <div style={{ marginBottom: '16px' }}>
-            <label
-              style={{ display: 'block', fontSize: '12px', fontWeight: 500, color: 'var(--color-text-secondary)', marginBottom: '6px' }}
-            >
-              Reviewer name (optional)
-            </label>
-            <input
-              value={reviewerName}
-              onChange={(e) => setReviewerName(e.target.value)}
-              placeholder="Dr. Jane Smith"
-              style={{
-                width: '100%',
-                fontSize: '13px',
-                padding: '7px 10px',
-                border: '0.5px solid var(--color-border-secondary)',
-                borderRadius: 'var(--border-radius-md)',
-                background: 'var(--color-background-primary)',
-                color: 'var(--color-text-primary)',
-                outline: 'none',
-                boxSizing: 'border-box',
-              }}
-            />
-          </div>
-
-          <div style={{ marginBottom: '20px' }}>
-            <label
-              style={{ display: 'block', fontSize: '12px', fontWeight: 500, color: 'var(--color-text-secondary)', marginBottom: '6px' }}
-            >
-              Notes (optional)
-            </label>
-            <textarea
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Low-confidence decisions will be reviewed…"
-              rows={3}
-              style={{
-                width: '100%',
-                fontSize: '13px',
-                padding: '7px 10px',
-                border: '0.5px solid var(--color-border-secondary)',
-                borderRadius: 'var(--border-radius-md)',
-                background: 'var(--color-background-primary)',
-                color: 'var(--color-text-primary)',
-                outline: 'none',
-                resize: 'vertical',
-                boxSizing: 'border-box',
-              }}
-            />
-          </div>
-
-          {totalArticles > 0 && (
-            <div
-              style={{
-                padding: '12px 16px',
-                background: 'var(--color-background-secondary)',
-                borderRadius: 'var(--border-radius-md)',
-                fontSize: '13px',
-                color: 'var(--color-text-secondary)',
-                marginBottom: '20px',
-              }}
-            >
-              <p style={{ margin: '0 0 4px' }}>
-                <span style={{ color: 'var(--color-text-primary)', fontWeight: 500 }}>
-                  {totalArticles.toLocaleString()}
-                </span>{' '}
-                articles will be screened
-              </p>
-              <p style={{ margin: '0 0 4px' }}>Estimated time: ~{estimatedMinutes} min at default concurrency</p>
-              <p style={{ margin: 0 }}>Estimated cost: ~${estimatedCost} (gpt-4o-mini)</p>
-            </div>
-          )}
-
-          {/* Action row */}
-          <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-            <button
-              onClick={handleStart}
-              disabled={startScreening.isPending}
-              style={{
-                fontSize: '13px',
-                fontWeight: 500,
-                padding: '8px 18px',
-                background: 'var(--color-text-primary)',
-                color: 'var(--color-background-primary)',
-                border: 'none',
-                borderRadius: 'var(--border-radius-md)',
-                cursor: startScreening.isPending ? 'not-allowed' : 'pointer',
-                opacity: startScreening.isPending ? 0.6 : 1,
-              }}
-            >
-              {startScreening.isPending ? 'Starting…' : 'Start screening →'}
-            </button>
-
-            {articlesPage && articlesPage.items.length > 0 && (
-              <button
-                onClick={() => { setPreviewResults(null); previewMutation.mutate() }}
-                disabled={previewMutation.isPending}
-                style={{
-                  fontSize: '13px',
-                  padding: '8px 16px',
-                  background: 'none',
-                  border: '0.5px solid var(--color-border-secondary)',
-                  borderRadius: 'var(--border-radius-md)',
-                  cursor: previewMutation.isPending ? 'not-allowed' : 'pointer',
-                  color: 'var(--color-text-secondary)',
-                  opacity: previewMutation.isPending ? 0.6 : 1,
-                }}
-              >
-                {previewMutation.isPending ? 'Previewing…' : 'Preview screening'}
-              </button>
-            )}
-          </div>
-
-          {startScreening.isError && (
-            <p style={{ marginTop: '10px', fontSize: '12px', color: '#791F1F' }}>
-              {startScreening.error instanceof Error ? startScreening.error.message : 'Failed to start screening'}
-            </p>
-          )}
-
-          {previewMutation.isError && (
-            <p style={{ marginTop: '10px', fontSize: '12px', color: '#791F1F' }}>
-              {previewMutation.error instanceof Error ? previewMutation.error.message : 'Preview failed'}
-            </p>
-          )}
-
-          {/* Preview results */}
-          {previewResults && previewResults.length > 0 && (
-            <div style={{ marginTop: '24px' }}>
-              <p style={{ fontSize: '12px', fontWeight: 500, color: 'var(--color-text-secondary)', marginBottom: '10px' }}>
-                Preview — {previewResults.length} article{previewResults.length !== 1 ? 's' : ''} screened against your criteria
-              </p>
-              {previewResults.map((result) => {
-                const article = articlesPage?.items.find((a) => a.id === result.article_id)
-                return (
-                  <PreviewResultCard
-                    key={result.article_id}
-                    result={result}
-                    article={article}
-                  />
-                )
-              })}
-            </div>
-          )}
-        </>
-      )}
+        )}
+        <Button
+          className="mt-4 min-h-11 w-full"
+          disabled={startScreening.isPending || toScreen === 0}
+          onClick={() => startScreening.mutate({ spotcheck_rate: spot.rate, spotcheck_min: spot.min })}
+        >
+          {startScreening.isPending ? 'Starting…' : `Start screening ${toScreen.toLocaleString()}`}
+        </Button>
+        {toScreen === 0 && (
+          <p className="mt-2 text-[13px] text-text-2">Every article already has a decision.</p>
+        )}
+      </aside>
     </div>
   )
 }

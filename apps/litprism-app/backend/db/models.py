@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from constants import ALL_SOURCES
 from sqlalchemy import (
@@ -9,10 +9,12 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
+    false,
     func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -52,6 +54,8 @@ class Project(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     research_question: Mapped[str | None] = mapped_column(Text, nullable=True)
     review_type: Mapped[str] = mapped_column(String, nullable=False)
+    # Slug of the bundled dataset a one-click sample review was made from (else NULL).
+    sample_slug: Mapped[str | None] = mapped_column(String, nullable=True)
     # Nullable: projects created before auth existed have no owner until the
     # bootstrap owner logs in (see dependencies.get_current_user).
     owner_id: Mapped[str | None] = mapped_column(
@@ -154,6 +158,8 @@ class UploadRecord(Base):
     source_label: Mapped[str | None] = mapped_column(Text, nullable=True)
     search_strategy_used: Mapped[str | None] = mapped_column(Text, nullable=True)
     limits_applied: Mapped[str | None] = mapped_column(Text, nullable=True)
+    platform: Mapped[str | None] = mapped_column(String, nullable=True)
+    date_searched: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     project: Mapped["Project"] = relationship(back_populates="upload_records")
     search_run: Mapped["SearchRun | None"] = relationship(back_populates="upload_records")
@@ -281,6 +287,16 @@ class ScreeningResult(Base):
     human_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     screened_at: Mapped[str] = mapped_column(DateTime(timezone=True), nullable=False)
     overridden_at: Mapped[str | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    prompt_version: Mapped[str | None] = mapped_column(String, nullable=True)
+    overridden_by: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    exclusion_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Session 18.5: a model exclude picked for the human spot-check, and the human's verdict.
+    spotcheck: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    spotcheck_verdict: Mapped[str | None] = mapped_column(String, nullable=True)
 
     article: Mapped["Article"] = relationship(back_populates="screening_results")
     project: Mapped["Project"] = relationship(back_populates="screening_results")
@@ -307,9 +323,78 @@ class ScreeningRun(Base):
     resumed_at: Mapped[str | None] = mapped_column(DateTime(timezone=True), nullable=True)
     reviewer_name: Mapped[str | None] = mapped_column(Text, nullable=True)
     review_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    spotcheck_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
+    spotcheck_min: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     project: Mapped["Project"] = relationship(back_populates="screening_runs")
     criteria: Mapped["Criteria"] = relationship(back_populates="screening_runs")
+
+
+class ActivityEvent(Base):
+    """Append-only project history (audit trail). No update or delete route exists."""
+
+    __tablename__ = "activity_events"
+    __table_args__ = (Index("ix_activity_events_project_created", "project_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    project_id: Mapped[str] = mapped_column(
+        String, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    user_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    detail: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class CalibrationRound(Base):
+    """A saved pilot: the user's calls on a small sample, compared with the model's."""
+
+    __tablename__ = "calibration_rounds"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    project_id: Mapped[str] = mapped_column(
+        String, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    criteria_id: Mapped[str] = mapped_column(String, ForeignKey("criteria.id"), nullable=False)
+    created_by: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    sample_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False, default="open")
+
+    items: Mapped[list["CalibrationItem"]] = relationship(
+        back_populates="round", cascade="all, delete-orphan", order_by="CalibrationItem.position"
+    )
+
+
+class CalibrationItem(Base):
+    __tablename__ = "calibration_items"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    round_id: Mapped[str] = mapped_column(
+        String, ForeignKey("calibration_rounds.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    article_id: Mapped[str] = mapped_column(
+        String, ForeignKey("articles.id", ondelete="CASCADE"), nullable=False
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    user_decision: Mapped[str | None] = mapped_column(String, nullable=True)
+    model_decision: Mapped[str] = mapped_column(String, nullable=False)
+    model_confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    model_reasoning: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    criteria_hits: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    round: Mapped["CalibrationRound"] = relationship(back_populates="items")
+    article: Mapped["Article"] = relationship()
 
 
 class ChatMessage(Base):

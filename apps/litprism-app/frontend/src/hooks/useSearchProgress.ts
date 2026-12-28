@@ -3,12 +3,13 @@ import type { ScreeningProgressEvent } from '@/lib/types'
 import { getAccessToken } from '@/lib/supabase'
 
 export interface SearchProgressEvent {
-  event: 'search_progress' | 'search_complete' | 'search_error'
+  event: 'search_progress' | 'search_complete' | 'search_error' | 'search_source_error'
   source?: string
   fetched?: number
   total?: number
   total_articles?: number
   duplicates_removed?: number
+  failed_sources?: Record<string, string>
   message?: string
 }
 

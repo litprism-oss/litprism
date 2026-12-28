@@ -1,9 +1,10 @@
 import uuid
+from datetime import date
 from typing import Annotated
 
 from db.engine import get_db
-from db.models import Article, DeduplicationLog, Project, UploadArticle, UploadRecord
-from dependencies import get_owned_project
+from db.models import Article, Project, UploadRecord
+from dependencies import CurrentUser, get_owned_project
 from fastapi import (  # noqa: F401 (Depends used via Annotated)
     APIRouter,
     Depends,
@@ -13,6 +14,7 @@ from fastapi import (  # noqa: F401 (Depends used via Annotated)
     Response,
     UploadFile,
 )
+from services import activity
 from services.dedup import deduplicate
 from services.parsers.bibtex import parse as parse_bib
 from services.parsers.csv_xlsx import parse as parse_csv
@@ -20,11 +22,13 @@ from services.parsers.exceptions import EmptyFileError, ParseError, PasswordProt
 from services.parsers.nbib import parse as parse_nbib
 from services.parsers.pdf import parse as parse_pdf
 from services.parsers.ris import parse as parse_ris
-from sqlalchemy import insert, select
+from services.source_hint import suggest_source
+from services.upload_import import write_upload
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tasks.enrichment import enrich_articles_task
 
-from api.schemas import UploadDryRunOut, UploadRecordOut, UploadResponseOut
+from api.schemas import UploadDryRunOut, UploadPatch, UploadRecordOut, UploadResponseOut
 
 DB = Annotated[AsyncSession, Depends(get_db)]
 
@@ -65,11 +69,14 @@ async def upload_references(
     project_id: str,
     file: UploadFile,
     db: DB,
+    user: CurrentUser,
     response: Response,
     dry_run: bool = Query(False),
     source_label: str | None = Form(None),
     search_strategy_used: str | None = Form(None),
     limits_applied: str | None = Form(None),
+    platform: str | None = Form(None),
+    date_searched: Annotated[date | None, Form()] = None,
 ) -> UploadDryRunOut | UploadResponseOut:
     # 1. Load project (404 if not found)
     project = await db.get(Project, project_id)
@@ -146,6 +153,7 @@ async def upload_references(
             has_authors=sum(1 for r in parsed if r.authors),
             has_doi=sum(1 for r in parsed if r.doi),
             sample_titles=[r.title for r in sample if r.title],
+            suggested_source=suggest_source(content, filename, ext),
         )
 
     # 8. Deduplicate against existing articles
@@ -155,72 +163,41 @@ async def upload_references(
     upload_id = str(uuid.uuid4())
     fmt = _FORMAT_NAMES[ext]
 
-    # 10. Write the UploadRecord first: articles and the upload_article join rows reference
-    # it. Postgres enforces those foreign keys at insert time (SQLite does not by default),
-    # so inserting it last fails in production with a ForeignKeyViolationError.
-    upload_record = UploadRecord(
-        id=upload_id,
-        project_id=project_id,
-        search_run_id=None,
+    # 10-12. Write the UploadRecord, the articles and the join rows.
+    new_article_ids = await write_upload(
+        db,
+        project_id,
+        upload_id=upload_id,
         filename=filename,
-        format=fmt,
+        fmt=fmt,
         record_count=len(parsed),
+        new_articles=dedup_result.new_articles,
+        batch_duplicates=dedup_result.batch_duplicates,
+        duplicate_article_ids=dedup_result.duplicate_article_ids,
         source_label=source_label,
         search_strategy_used=search_strategy_used,
         limits_applied=limits_applied,
+        platform=platform,
+        date_searched=date_searched,
     )
-    db.add(upload_record)
-    await db.flush()
 
-    # 11. Bulk insert new articles and collect all article IDs for the join table
-    new_article_ids: list[str] = []
-    if dedup_result.new_articles:
-        article_rows = []
-        for a in dedup_result.new_articles:
-            aid = str(uuid.uuid4())
-            new_article_ids.append(aid)
-            article_rows.append(
-                {
-                    "id": aid,
-                    "project_id": project_id,
-                    "search_run_id": None,
-                    "upload_record_id": upload_id,
-                    "pmid": a.pmid,
-                    "doi": a.doi,
-                    "title": a.title,
-                    "abstract": a.abstract,
-                    "authors": a.authors,
-                    "journal": a.journal,
-                    "pub_date": a.pub_date,
-                    "source": a.source,
-                    "upload_format": a.upload_format,
-                }
-            )
-        await db.execute(insert(Article), article_rows)
-
-        # Log duplicates found inside this same file, now that the kept record has an id.
-        # PRISMA's "duplicates removed" counts these rows.
-        for match_type, score, title, kept_idx in dedup_result.batch_duplicates:
-            db.add(
-                DeduplicationLog(
-                    id=str(uuid.uuid4()),
-                    project_id=project_id,
-                    kept_article_id=new_article_ids[kept_idx],
-                    duplicate_article_id=None,
-                    duplicate_title=title,
-                    match_type=match_type,
-                    similarity_score=score,
-                )
-            )
-
-    # 12. Write upload_article join rows for all articles in this upload
-    all_article_ids = new_article_ids + dedup_result.duplicate_article_ids
-    if all_article_ids:
-        await db.execute(
-            insert(UploadArticle),
-            [{"upload_record_id": upload_id, "article_id": aid} for aid in all_article_ids],
-        )
-
+    await activity.record(
+        db,
+        project_id,
+        activity.UPLOAD_IMPORTED,
+        f"Imported {len(new_article_ids)} new articles from {filename} "
+        f"({len(dedup_result.duplicate_article_ids)} duplicates skipped).",
+        user_id=user.id,
+        detail={
+            "upload_id": upload_id,
+            "filename": filename,
+            "records": len(parsed),
+            "new": len(new_article_ids),
+            "source_label": source_label,
+            "platform": platform,
+            "date_searched": date_searched.isoformat() if date_searched else None,
+        },
+    )
     await db.commit()
 
     # Collect IDs needing enrichment:
@@ -277,3 +254,33 @@ async def list_uploads(
     )
     records = result.scalars().all()
     return [UploadRecordOut.model_validate(r) for r in records]
+
+
+@router.patch("/{project_id}/uploads/{upload_id}", response_model=UploadRecordOut)
+async def patch_upload(
+    project_id: str,
+    upload_id: str,
+    body: UploadPatch,
+    db: DB,
+    user: CurrentUser,
+) -> UploadRecordOut:
+    record = await db.get(UploadRecord, upload_id)
+    if record is None or record.project_id != project_id:
+        raise HTTPException(status_code=404, detail="Upload not found")
+    changes = body.model_dump(exclude_unset=True)
+    for field, value in changes.items():
+        setattr(record, field, value.strip() or None if isinstance(value, str) else value)
+    await activity.record(
+        db,
+        project_id,
+        activity.UPLOAD_EDITED,
+        f"Edited source details of {record.filename}.",
+        user_id=user.id,
+        detail={
+            "upload_id": upload_id,
+            "fields": sorted(changes),
+        },
+    )
+    await db.commit()
+    await db.refresh(record)
+    return UploadRecordOut.model_validate(record)

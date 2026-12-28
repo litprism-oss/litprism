@@ -21,6 +21,8 @@ from docx.shared import Inches, Pt
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from services.exclusion import fulltext_reason_counts
+
 _EXPORT_FORMATS = {"ris", "nbib", "csv", "json", "asreview", "prisma-s"}
 
 
@@ -321,6 +323,32 @@ def _add_ai_disclosure(doc: Document, ai_use: list[dict]) -> None:
     )
 
 
+def reason_label(reason: str) -> str:
+    return reason.replace("_", " ").capitalize()
+
+
+def _add_fulltext_reasons(doc: Document, prisma_counts: dict) -> None:
+    """Reports sought / not retrieved and full-text exclusions with a reason each."""
+    sought = prisma_counts.get("reports_sought", 0)
+    by_reason: dict[str, int] = prisma_counts.get("fulltext_excluded_by_reason") or {}
+    if not sought and not by_reason:
+        return
+    doc.add_paragraph()
+    doc.add_heading("Full-text assessment", level=2)
+    rows = [
+        ("Reports sought for retrieval", f"{sought:,}"),
+        ("Reports not retrieved", f"{prisma_counts.get('reports_not_retrieved', 0):,}"),
+        ("Reports excluded at full text", f"{sum(by_reason.values()):,}"),
+    ]
+    rows += [(f"  Reason: {reason_label(r)}", f"{n:,}") for r, n in sorted(by_reason.items())]
+    tbl = doc.add_table(rows=len(rows), cols=2)
+    tbl.style = "Table Grid"
+    for i, (label, value) in enumerate(rows):
+        tbl.rows[i].cells[0].text = label
+        tbl.rows[i].cells[1].text = value
+        tbl.rows[i].cells[1].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
+
+
 def generate_prisma_s_docx(
     project: Project,
     source_queries: list[SourceQuery],
@@ -365,18 +393,32 @@ def generate_prisma_s_docx(
 
     total = prisma_counts["db_records"] + prisma_counts["other_records"]
     dups = prisma_counts["duplicates_removed"]
-    summary_tbl = doc.add_table(rows=4, cols=2)
-    summary_tbl.style = "Table Grid"
     rows_data = [
         ("Total records identified", f"{total:,}"),
         ("Duplicate records removed", f"{dups:,}"),
         ("Records after deduplication", f"{total - dups:,}"),
         ("Records screened", f"{prisma_counts['records_screened']:,}"),
     ]
+    if "excluded_by_automation" in prisma_counts:
+        rows_data += [
+            (
+                "Excluded by automation tool (title and abstract)",
+                f"{prisma_counts['excluded_by_automation']:,}",
+            ),
+            (
+                "  of which checked by random spot-check",
+                f"{prisma_counts.get('automation_excluded_spotchecked', 0):,}",
+            ),
+            ("Excluded by a human reviewer", f"{prisma_counts.get('excluded_by_human', 0):,}"),
+        ]
+    summary_tbl = doc.add_table(rows=len(rows_data), cols=2)
+    summary_tbl.style = "Table Grid"
     for i, (label, value) in enumerate(rows_data):
         summary_tbl.rows[i].cells[0].text = label
         summary_tbl.rows[i].cells[1].text = value
         summary_tbl.rows[i].cells[1].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
+
+    _add_fulltext_reasons(doc, prisma_counts)
 
     if ai_use:
         _add_ai_disclosure(doc, ai_use)
@@ -425,30 +467,47 @@ def _add_source_query_section(doc: Document, sq: SourceQuery) -> None:
     doc.add_paragraph()  # spacer
 
 
+def _not_recorded(paragraph) -> None:
+    paragraph.add_run("not recorded").italic = True
+
+
 def _add_upload_section(doc: Document, upload: UploadRecord) -> None:
-    """Add one uploaded file as a formatted section."""
-    source_label = getattr(upload, "source_label", None) or "Manual search / other source"
-    uploaded_at = upload.uploaded_at
-    date_str = (
-        uploaded_at.strftime("%d %B %Y")
-        if hasattr(uploaded_at, "strftime")
-        else str(uploaded_at)[:10]
-    )
+    """Add one uploaded file as a formatted section; missing PRISMA-S fields say so."""
+    source_label = getattr(upload, "source_label", None)
+    platform = getattr(upload, "platform", None)
+    searched = getattr(upload, "date_searched", None)
     record_count = upload.record_count or 0
 
     header = doc.add_paragraph()
-    header.add_run(source_label).bold = True
-    header.add_run(f"  |  Web interface  |  {date_str}  |  {record_count:,} records")
+    if source_label:
+        header.add_run(source_label).bold = True
+    else:
+        _not_recorded(header)
+    header.add_run("  |  Platform: ")
+    if platform:
+        header.add_run(platform)
+    else:
+        _not_recorded(header)
+    header.add_run("  |  Date searched: ")
+    if searched:
+        header.add_run(
+            searched.strftime("%d %B %Y") if hasattr(searched, "strftime") else str(searched)[:10]
+        )
+    else:
+        _not_recorded(header)
+    header.add_run(f"  |  {record_count:,} records")
     header.add_run(f"  (uploaded file: {upload.filename})").italic = True
 
+    doc.add_paragraph("Query:")
     search_strategy = getattr(upload, "search_strategy_used", None)
+    q_para = doc.add_paragraph()
     if search_strategy:
-        doc.add_paragraph("Query:")
-        q_para = doc.add_paragraph()
         q_run = q_para.add_run(search_strategy)
         q_run.font.name = "Courier New"
         q_run.font.size = Pt(9)
         q_para.paragraph_format.left_indent = Inches(0.5)
+    else:
+        _not_recorded(q_para)
 
     limits = getattr(upload, "limits_applied", None)
     if limits:
@@ -528,6 +587,81 @@ async def _to_prisma_s(project_id: str, db: AsyncSession) -> bytes:
         "duplicates_removed": duplicates_removed,
         "records_screened": records_screened,
     }
+    sought, not_retrieved, by_reason = await fulltext_reason_counts(
+        project_id, active_criteria.id if active_criteria else None, db
+    )
+    prisma_counts.update(
+        reports_sought=sought,
+        reports_not_retrieved=not_retrieved,
+        fulltext_excluded_by_reason=by_reason,
+    )
 
     ai_use = await load_ai_use(project_id, db)
     return generate_prisma_s_docx(project, source_queries, upload_records, prisma_counts, ai_use)
+
+
+_AUDIT_COLUMNS = [
+    "article_id",
+    "title",
+    "stage",
+    "decision",
+    "confidence",
+    "model",
+    "prompt_version",
+    "criteria_version",
+    "human_decision",
+    "overridden_by",
+    "human_note",
+    "screened_at",
+    "overridden_at",
+]
+
+
+def _csv_safe(value: object) -> object:
+    """Stop spreadsheets from running user text that starts with =, +, - or @ as a formula."""
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@"):
+        return "'" + value
+    return value
+
+
+async def build_audit_log_csv(project_id: str, db: AsyncSession) -> bytes:
+    """One row per screening result (all stages and criteria versions), oldest first."""
+    from db.models import Article, Criteria, ScreeningResult, User
+
+    rows = (
+        await db.execute(
+            select(ScreeningResult, Article.title, Criteria.version, User)
+            .join(Article, Article.id == ScreeningResult.article_id)
+            .join(Criteria, Criteria.id == ScreeningResult.criteria_id)
+            .outerjoin(User, User.id == ScreeningResult.overridden_by)
+            .where(ScreeningResult.project_id == project_id)
+            .order_by(ScreeningResult.screened_at, ScreeningResult.id)
+        )
+    ).all()
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(_AUDIT_COLUMNS)
+    for sr, title, version, user in rows:
+        who = (user.display_name or user.email or user.id) if user else ""
+        writer.writerow(
+            [
+                _csv_safe(v)
+                for v in (
+                    sr.article_id,
+                    title or "",
+                    sr.stage,
+                    sr.decision,
+                    sr.confidence,
+                    sr.model_used,
+                    sr.prompt_version or "",
+                    version,
+                    sr.human_decision or "",
+                    who,
+                    sr.human_note or "",
+                    sr.screened_at.isoformat() if sr.screened_at else "",
+                    sr.overridden_at.isoformat() if sr.overridden_at else "",
+                )
+            ]
+        )
+    return buf.getvalue().encode("utf-8")

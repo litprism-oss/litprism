@@ -71,6 +71,45 @@ async def test_project_stats_reflect_articles_and_screening(client, db, project_
     assert next(p for p in listed if p["id"] == project_id)["article_count"] == 3
 
 
+async def test_project_stats_count_uncertain_after_human_override(client, db, project_id):
+    from datetime import UTC, datetime
+
+    from db.models import Article, Criteria, ScreeningResult
+
+    now = datetime.now(UTC)
+    db.add(
+        Criteria(
+            id="c1", project_id=project_id, version=1, inclusion=["a"], exclusion=[], created_at=now
+        )
+    )
+    # a0 uncertain, a1 uncertain but a human decided, a2 included.
+    rows = [("uncertain", None), ("uncertain", "exclude"), ("include", None)]
+    for i, (d, human) in enumerate(rows):
+        db.add(Article(id=f"a{i}", project_id=project_id, title=f"t{i}", source="upload"))
+        db.add(
+            ScreeningResult(
+                id=f"r{i}",
+                article_id=f"a{i}",
+                project_id=project_id,
+                criteria_id="c1",
+                stage="abstract",
+                decision=d,
+                human_decision=human,
+                confidence=0.5,
+                reasoning="x",
+                criteria_hits=[],
+                model_used="m",
+                llm_provider="p",
+                screened_at=now,
+            )
+        )
+    await db.commit()
+
+    body = (await client.get(f"/projects/{project_id}")).json()
+    assert body["uncertain_count"] == 1
+    assert body["included_count"] == 1
+
+
 async def test_delete_project_removes_children_in_database(client, db, project_id):
     from datetime import UTC, datetime
 

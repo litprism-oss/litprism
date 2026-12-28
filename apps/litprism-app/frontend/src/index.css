@@ -115,24 +115,6 @@
   --color-ring: var(--ring);
 }
 
-/* legacy: remove in 17.5 — old names used by the inline styles, pointed at the new tokens */
-:root,
-.dark {
-  --color-background-primary: var(--color-surface);
-  --color-background-secondary: var(--muted);
-  --color-background-tertiary: var(--color-page);
-
-  --color-text-primary: var(--color-ink);
-  --color-text-secondary: var(--color-text-2);
-  --color-text-tertiary: var(--color-text-3);
-
-  --color-border-tertiary: var(--color-line);
-  --color-border-secondary: var(--color-line-strong);
-
-  --border-radius-md: var(--radius-md);
-  --border-radius-lg: var(--radius-xl);
-}
-
 /* In a layer so that utility classes can override these */
 @layer base {
   *,
@@ -149,17 +131,4 @@
     color: var(--color-ink);
     -webkit-font-smoothing: antialiased;
   }
-}
-
-/* Phone layout helpers (pages use inline styles, so these override with !important) */
-@media (max-width: 767px) {
-  .lp-page-pad { padding-left: 0 !important; padding-right: 0 !important; }
-  .lp-stack { flex-direction: column !important; }
-  .lp-stack > .lp-side { width: 100% !important; margin-right: 0 !important; margin-bottom: 16px; }
-  .lp-stats-row { display: grid !important; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-  .lp-stats-row > div { margin-bottom: 0 !important; }
-  .lp-one-col { grid-template-columns: 1fr !important; }
-  .lp-scroll-x { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-  .lp-tabs { overflow-x: auto; flex-wrap: nowrap !important; padding-bottom: 4px; }
-  .lp-tabs > button { flex-shrink: 0; }
 }

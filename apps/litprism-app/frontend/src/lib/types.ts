@@ -5,17 +5,34 @@ export type ReviewType =
   | 'literature'
   | 'state_of_art'
 
+/** `GET /me`. No credits field yet: Session 16.3 adds it, and the credits chip with it. */
+export interface MeOut {
+  id: string
+  email: string | null
+  display_name: string | null
+  avatar_url: string | null
+  is_anonymous: boolean
+  is_admin: boolean
+}
+
 export interface ProjectOut {
   id: string
   name: string
   description: string | null
   research_question: string | null
   review_type: ReviewType
+  sample_slug: string | null
   created_at: string
   article_count: number
   screened_count: number
   included_count: number
+  uncertain_count: number
   has_criteria: boolean
+}
+
+export interface SampleProjectCreate {
+  slug?: string
+  fresh?: boolean
 }
 
 export interface ProjectCreate {
@@ -105,6 +122,42 @@ export interface ArticleOut {
   pub_date: string | null
   publication_year: number | null
   created_at: string
+  decision: ScreeningDecision | null
+  fulltext_status: string | null
+}
+
+export interface ArticleCountsOut {
+  kept: number
+  duplicates: number
+  no_abstract: number
+  not_screened: number
+}
+
+export interface DuplicateOut {
+  id: string
+  duplicate_title: string | null
+  kept_article_id: string
+  kept_title: string | null
+  match_type: string
+  similarity_score: number | null
+}
+
+export interface DuplicateListOut {
+  items: DuplicateOut[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export interface UploadDryRunOut {
+  dry_run: boolean
+  total_parsed: number
+  has_title: number
+  has_abstract: number
+  has_authors: number
+  has_doi: number
+  sample_titles: string[]
+  suggested_source: string | null
 }
 
 export interface ArticleListOut {
@@ -131,6 +184,15 @@ export interface UploadRecordOut {
   source_label: string | null
   search_strategy_used: string | null
   limits_applied: string | null
+  platform: string | null
+  date_searched: string | null
+}
+
+export interface UploadPatch {
+  source_label?: string | null
+  platform?: string | null
+  date_searched?: string | null
+  search_strategy_used?: string | null
 }
 
 export interface UploadResponseOut {
@@ -162,8 +224,23 @@ export interface CriteriaOut {
   version: number
   inclusion: string[]
   exclusion: string[]
-  is_active: boolean
+  uncertain_threshold: number
   created_at: string
+  superseded_at: string | null
+}
+
+export interface CriteriaCreate {
+  inclusion: string[]
+  exclusion: string[]
+  uncertain_threshold?: number
+}
+
+export interface StaleCountOut {
+  project_id: string
+  active_criteria_version: number
+  stale_results: number
+  unscreened: number
+  total_articles: number
 }
 
 export interface ScreeningRunOut {
@@ -179,6 +256,8 @@ export interface ScreeningRunOut {
   reviewer_name: string | null
   review_notes: string | null
   included_count: number | null
+  spotcheck_rate: number | null
+  spotcheck_min: number | null
   started_at: string | null
   completed_at: string | null
   resumed_at: string | null
@@ -206,6 +285,33 @@ export interface ScreeningRunCreate {
   stage?: 'abstract' | 'fulltext'
   chunk_size?: number
   concurrency?: number
+  /** Share of the model's excludes a human will check. Omit for the review type's default; 0 = off. */
+  spotcheck_rate?: number
+  spotcheck_min?: number
+}
+
+export type SpotcheckVerdict = 'confirmed' | 'overturned'
+
+export interface SpotcheckVerdictRequest {
+  verdict: SpotcheckVerdict
+  decision?: 'include' | 'uncertain'
+  note?: string
+}
+
+export interface SpotcheckSummaryOut {
+  enabled: boolean
+  run_id: string | null
+  rate: number | null
+  minimum: number | null
+  excluded_total: number
+  sample_size: number
+  checked: number
+  confirmed: number
+  overturned: number
+  estimated_miss_rate: number | null
+  ci_low: number | null
+  ci_high: number | null
+  advice: 'expand_sample' | null
 }
 
 export type ScreeningProgressEvent =
@@ -223,7 +329,37 @@ export interface PRISMAFlowCounts {
   fulltext_assessed: number | null
   fulltext_excluded: number | null
   studies_included: number
+  abstract_passed_no_fulltext: number
+  reports_sought: number
+  reports_not_retrieved: number
+  fulltext_excluded_by_reason: Record<string, number>
+  excluded_by_automation: number
+  excluded_by_human: number
+  automation_excluded_spotchecked: number
 }
+
+export interface MethodsText {
+  text: string
+  placeholders: string[]
+}
+
+export interface ReadinessItem {
+  key: string
+  ok: boolean
+  detail: string
+  fix_url: string | null
+}
+
+export type ExclusionReason =
+  | 'wrong_population'
+  | 'wrong_intervention'
+  | 'wrong_comparator'
+  | 'wrong_outcome'
+  | 'wrong_study_design'
+  | 'wrong_publication_type'
+  | 'duplicate_report'
+  | 'not_in_language'
+  | 'other'
 
 export type ScreeningDecision = 'include' | 'exclude' | 'uncertain' | 'error'
 export type CriteriaAssessment = 'confirmed' | 'refuted' | 'unassessable'
@@ -238,6 +374,7 @@ export interface CriteriaHitOut {
 }
 
 export interface ScreeningResultOut {
+  id: string
   article_id: string
   decision: ScreeningDecision
   confidence: number
@@ -249,6 +386,12 @@ export interface ScreeningResultOut {
   human_override: boolean
   human_decision: string | null
   human_note: string | null
+  prompt_version: string | null
+  criteria_version: number | null
+  exclusion_reason: ExclusionReason | null
+  suggested_reason: ExclusionReason | null
+  spotcheck: boolean
+  spotcheck_verdict: SpotcheckVerdict | null
 }
 
 export interface ArticleWithResult extends ArticleOut {
@@ -275,13 +418,15 @@ export interface FulltextStatusOut {
   unavailable: number
   error: number
   not_attempted: number
+  not_retrievable: number
 }
 
 export interface FulltextScreeningEligibilityOut {
   eligible: number
-  uncertain_total: number
+  candidates_total: number
   retrieved: number
   unavailable: number
+  assessed: number
 }
 
 export interface LabelCheckOut {
@@ -333,4 +478,75 @@ export interface BenchmarkDatasetOut {
   record_count: number
   relevant_count: number
   latest_run: BenchmarkRunOut | null
+}
+
+export interface ActivityEventOut {
+  id: string
+  kind: string
+  summary: string
+  detail: Record<string, unknown> | null
+  created_at: string
+  user_id: string | null
+  user_name: string | null
+  user_initials: string | null
+}
+
+export interface ActivityEventListOut {
+  items: ActivityEventOut[]
+  next_before: string | null
+}
+
+export type ActivityFilter = 'all' | 'overrides' | 'criteria' | 'runs'
+
+// Calibration (Session 18.4)
+export type CalibrationCall = 'include' | 'exclude' | 'unsure'
+
+export interface CalibrationItemOut {
+  id: string
+  article_id: string
+  title: string
+  abstract: string | null
+  journal: string | null
+  user_decision: CalibrationCall | null
+  decided_at: string | null
+  // Null until the user has decided this item.
+  model_decision: string | null
+  model_confidence: number | null
+  model_reasoning: string | null
+  criteria_hits: PreviewCriteriaHit[] | null
+  agrees: boolean | null
+}
+
+export interface DisagreementCriterion {
+  criterion_id: string
+  text: string
+  count: number
+}
+
+export interface CalibrationSummary {
+  total: number
+  agreement: number
+  disagreements: number
+  /** Items the model could not assess; left out of agreement and kappa. */
+  errors: number
+  kappa: number | null
+  kappa_band: string | null
+  disagreement_criteria: DisagreementCriterion[]
+}
+
+export interface CalibrationRoundOut {
+  id: string
+  project_id: string
+  criteria_id: string
+  criteria_version: number
+  created_at: string
+  sample_size: number
+  status: 'open' | 'complete'
+  decided: number
+  kappa: number | null
+}
+
+export interface CalibrationRoundDetail extends CalibrationRoundOut {
+  items: CalibrationItemOut[]
+  summary: CalibrationSummary | null
 }

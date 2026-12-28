@@ -1,0 +1,56 @@
+# LitPrism backend on one Linux server. Lives in /opt/litprism next to Caddyfile and .env.
+# Nothing here is specific to Oracle Cloud: it runs the same on Hetzner or any Docker host.
+# Memory limits default to the Oracle A1 sizing; lower them in .env for a 1 GB host.
+name: litprism
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      API_DOMAIN: ${API_DOMAIN:-api.litprism.org}
+      TEST_DOMAIN: ${TEST_DOMAIN:-}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    mem_limit: ${CADDY_MEM:-128m}
+    depends_on:
+      - api
+
+  api:
+    image: ${LITPRISM_IMAGE:?LITPRISM_IMAGE is required}
+    restart: unless-stopped
+    env_file: /opt/litprism/.env
+    environment:
+      LITPRISM_ROLE: api
+    expose:
+      - "8000"
+    mem_limit: ${API_MEM:-1g}
+    depends_on:
+      - redis
+
+  worker:
+    image: ${LITPRISM_IMAGE:?LITPRISM_IMAGE is required}
+    restart: unless-stopped
+    env_file: /opt/litprism/.env
+    environment:
+      LITPRISM_ROLE: worker
+      CELERY_CONCURRENCY: ${CELERY_CONCURRENCY:-2}
+    mem_limit: ${WORKER_MEM:-2g}
+    depends_on:
+      - redis
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # A queue must never evict; screening is resumable, so no persistence is needed.
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
+    mem_limit: ${REDIS_MEM:-192m}
+
+volumes:
+  caddy_data:
+  caddy_config:

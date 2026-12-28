@@ -1,298 +1,250 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
 import type { ProgressEvent } from '@/hooks/useSearchProgress'
 import type { ScreeningRunOut } from '@/lib/types'
-import { useCancelScreening } from '@/hooks/useScreening'
-import { useCriteriaHistory } from '@/hooks/useCriteria'
-import { useSearchRuns } from '@/hooks/useSearchRuns'
+import { useCancelScreening, useStartScreening } from '@/hooks/useScreening'
+import { useScreeningResults } from '@/hooks/useScreeningResults'
 import { api } from '@/lib/api'
+import { Banner } from '@/components/common/Banner'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
+import { ProgressBar } from '@/components/common/ProgressBar'
+import { StatCard } from '@/components/common/StatCard'
+import { Button } from '@/components/ui/button'
+import { DecisionBadge } from './DecisionBadge'
 
 interface Props {
   projectId: string
   run: ScreeningRunOut
   events: ProgressEvent[]
+  criteriaVersion?: number
 }
 
-function formatTime(iso: string) {
-  return (
-    new Date(iso).toLocaleTimeString('en-GB', {
-      hour: '2-digit',
-      minute: '2-digit',
-      timeZone: 'UTC',
-    }) + ' UTC'
-  )
+/** What the page says for each state of a run: one title, one sentence, one next step. */
+function describe(run: ScreeningRunOut, done: number) {
+  const left = Math.max(0, run.total_articles - done)
+  switch (run.status) {
+    case 'pending':
+      return { title: 'Waiting to start', text: 'Your run is queued and will start in a moment.' }
+    case 'running':
+      return {
+        title: 'Screening in progress',
+        text: 'You can leave this page. Decisions are saved as they are made.',
+      }
+    case 'paused':
+    case 'cancelled':
+      return {
+        title: 'Screening paused',
+        text: `${done.toLocaleString()} of ${run.total_articles.toLocaleString()} are done and kept. ${left.toLocaleString()} are waiting.`,
+      }
+    case 'failed':
+      return {
+        title: 'Screening stopped with an error',
+        text: `${done.toLocaleString()} decisions were saved. Nothing was lost; you can try again.`,
+      }
+    default:
+      return {
+        title: 'Screening finished',
+        text: `${done.toLocaleString()} of ${run.total_articles.toLocaleString()} articles have a decision.`,
+      }
+  }
 }
 
-function DecisionBar({
-  label,
-  count,
-  pct,
-  color,
-}: {
-  label: string
-  count: number
-  pct: number
-  color: string
-}) {
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px', fontSize: '13px' }}>
-      <span style={{ width: '80px', color: 'var(--color-text-secondary)' }}>{label}</span>
-      <span style={{ width: '40px', fontWeight: 500, color: 'var(--color-text-primary)', textAlign: 'right' }}>
-        {count.toLocaleString()}
-      </span>
-      <div
-        style={{
-          flex: 1,
-          height: '4px',
-          background: 'var(--color-background-secondary)',
-          borderRadius: '99px',
-        }}
-      >
-        <div
-          style={{
-            height: '100%',
-            borderRadius: '99px',
-            background: color,
-            width: `${pct}%`,
-            transition: 'width 0.5s ease',
-          }}
-        />
-      </div>
-      <span style={{ width: '36px', fontSize: '12px', color: 'var(--color-text-secondary)', textAlign: 'right' }}>
-        {pct}%
-      </span>
-    </div>
-  )
-}
-
-export function ScreeningProgress({ projectId, run, events }: Props) {
+export function ScreeningProgress({ projectId, run, events, criteriaVersion }: Props) {
   const qc = useQueryClient()
-  const cancelScreening = useCancelScreening(projectId)
-  const { data: criteriaHistory } = useCriteriaHistory(projectId)
-  const { data: searchRuns } = useSearchRuns(projectId)
-  const resumeScreening = useMutation({
+  const cancel = useCancelScreening(projectId)
+  const start = useStartScreening(projectId)
+  const [confirming, setConfirming] = useState(false)
+  // A clock for the time-left estimate, ticking every few seconds while running.
+  const [now, setNow] = useState(0)
+  const active = run.status === 'running' || run.status === 'pending'
+
+  const resume = useMutation({
     mutationFn: () => api.screening.resume(projectId, run.id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['screeningRuns', projectId] }),
+    onError: (err) => toast.error(err.message),
   })
 
-  const wsStats = useMemo(() => {
-    const progressEvents = events.filter((e) => e.event === 'screening_progress')
-    if (progressEvents.length === 0) return null
-
-    let included = 0
-    let excluded = 0
-    let uncertain = 0
-    let processed = 0
-    let total = 0
-
+  const live = useMemo(() => {
+    const counts = { include: 0, exclude: 0, uncertain: 0 }
+    let processed: number | null = null
+    let total: number | null = null
     for (const e of events) {
-      if (e.event === 'screening_progress') {
-        if (e.decision === 'include') included++
-        else if (e.decision === 'exclude') excluded++
-        else if (e.decision === 'uncertain') uncertain++
-        processed = e.processed
-        total = e.total
-      }
+      if (e.event !== 'screening_progress') continue
+      if (e.decision in counts) counts[e.decision as keyof typeof counts]++
+      processed = e.processed
+      total = e.total
     }
-
-    return { included, excluded, uncertain, processed, total }
+    return { counts, processed, total }
   }, [events])
 
-  // Progress bar: prefer WS (live), fall back to polled screened_count
-  const processed = wsStats?.processed ?? run.screened_count
-  const total = wsStats?.total ?? run.total_articles
+  const done = Math.max(live.processed ?? 0, run.screened_count)
+  const total = live.total ?? run.total_articles
+  const pct = total > 0 ? Math.round((done / total) * 100) : 0
 
-  // Decision breakdown: WS events only (not tracked per-decision in DB)
-  const included = wsStats?.included ?? 0
-  const excluded = wsStats?.excluded ?? 0
-  const uncertain = wsStats?.uncertain ?? 0
+  // Decision counts from the saved results (accurate after a reload); live events fill the gap.
+  const include = useScreeningResults(projectId, { run_id: run.id, decision: 'include', page: 1, page_size: 1 }, { refetchInterval: active ? 5000 : false })
+  const exclude = useScreeningResults(projectId, { run_id: run.id, decision: 'exclude', page: 1, page_size: 1 }, { refetchInterval: active ? 5000 : false })
+  const uncertain = useScreeningResults(projectId, { run_id: run.id, decision: 'uncertain', page: 1, page_size: 1 }, { refetchInterval: active ? 5000 : false })
+  const latest = useScreeningResults(projectId, { run_id: run.id, page: 1, page_size: 200 }, { refetchInterval: run.status === 'running' ? 5000 : false })
 
-  const pct = total > 0 ? Math.round((processed / total) * 100) : 0
-  const decisioned = included + excluded + uncertain
-  const incPct = decisioned > 0 ? Math.round((included / decisioned) * 100) : 0
-  const excPct = decisioned > 0 ? Math.round((excluded / decisioned) * 100) : 0
-  const uncPct = decisioned > 0 ? Math.round((uncertain / decisioned) * 100) : 0
+  const nInclude = include.data?.total ?? live.counts.include
+  const nExclude = exclude.data?.total ?? live.counts.exclude
+  const nUncertain = uncertain.data?.total ?? live.counts.uncertain
 
-  const isPaused = run.status === 'paused'
-  const isCancelled = run.status === 'cancelled'
-  const isRunning = run.status === 'running'
-  const isCompleted = run.status === 'completed'
+  const recent = (latest.data?.items ?? [])
+    .filter((a) => a.screening_result && a.screening_result.decision !== 'error')
+    .sort((a, b) => b.screening_result!.screened_at.localeCompare(a.screening_result!.screened_at))
+    .slice(0, 6)
 
-  // Detect stuck: no progress for 2 minutes while running. The timer restarts on every
-  // progress change, when a different run is shown and when a paused run resumes.
-  const progressKey = `${run.id}:${processed}`
+  // No progress for two minutes while running. The timer restarts whenever progress changes.
+  const progressKey = `${run.id}:${done}`
   const [stuckKey, setStuckKey] = useState<string | null>(null)
-
   useEffect(() => {
-    if (!isRunning) return
+    if (run.status !== 'running') return
     const timer = setTimeout(() => setStuckKey(progressKey), 120_000)
     return () => {
       clearTimeout(timer)
       setStuckKey(null)
     }
-  }, [isRunning, progressKey])
+  }, [run.status, progressKey])
+  const stuck = run.status === 'running' && stuckKey === progressKey
 
-  const isStuck = isRunning && stuckKey === progressKey
+  useEffect(() => {
+    if (run.status !== 'running') return
+    const tick = setInterval(() => setNow(Date.now()), 5000)
+    return () => clearInterval(tick)
+  }, [run.status])
 
-  const criteriaVersion = criteriaHistory?.find((c) => c.id === run.criteria_id)?.version
-  const completedSearchRun = searchRuns?.find((r) => r.status === 'completed')
-  const sources = completedSearchRun?.source_queries?.map((sq) => sq.source) ?? []
-
-  function handleResume() {
-    resumeScreening.mutate()
-  }
-
-  function handleCancel() {
-    cancelScreening.mutate(run.id)
-  }
+  const { title, text } = describe(run, done)
+  const paused = run.status === 'paused' || run.status === 'cancelled'
+  const eta =
+    run.status === 'running' && done > 0 && run.started_at && now > 0
+      ? Math.max(1, Math.ceil((((now - new Date(run.started_at).getTime()) / done) * (total - done)) / 60000))
+      : null
 
   return (
-    <div style={{ padding: '24px', maxWidth: '600px' }}>
-      {isCompleted && (
-        <div
-          style={{
-            background: '#F0F7E6',
-            border: '0.5px solid #639922',
-            borderRadius: 'var(--border-radius-md)',
-            padding: '10px 14px',
-            marginBottom: 16,
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-          }}
-        >
+    <div className="space-y-4">
+      <section className="rounded-xl border border-line bg-surface p-5" aria-labelledby="run-h">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p style={{ fontSize: 13, fontWeight: 500, color: '#27500A', margin: 0 }}>
-              Screening complete
-            </p>
-            <p style={{ fontSize: 12, color: '#27500A', marginTop: 2, marginBottom: 0 }}>
-              All articles have been screened. View the results below.
+            <h2 id="run-h" className="text-lg font-semibold text-ink">{title}</h2>
+            <p className="text-[13px] text-text-2" role="status">{text}</p>
+            <p className="mt-1 text-xs text-text-3">
+              {run.stage === 'abstract' ? 'Abstracts' : 'Full text'}
+              {criteriaVersion != null && ` · criteria version ${criteriaVersion}`}
             </p>
           </div>
+          <div className="flex flex-wrap gap-2">
+            {active && (
+              <Button variant="outline" className="min-h-11" onClick={() => setConfirming(true)} disabled={cancel.isPending}>
+                Pause run
+              </Button>
+            )}
+            {paused && (
+              <Button className="min-h-11" onClick={() => resume.mutate()} disabled={resume.isPending}>
+                {resume.isPending ? 'Resuming…' : 'Resume screening'}
+              </Button>
+            )}
+            {run.status === 'failed' && (
+              <Button className="min-h-11" onClick={() => start.mutate({}, { onError: (e) => toast.error(e.message) })} disabled={start.isPending}>
+                {start.isPending ? 'Starting…' : 'Try again'}
+              </Button>
+            )}
+            {run.status === 'completed' && (
+              <Button asChild className="min-h-11">
+                <Link to={`/projects/${projectId}/screening/results?run_id=${run.id}`}>Review results</Link>
+              </Button>
+            )}
+          </div>
         </div>
+
+        <div className="mt-4">
+          <ProgressBar
+            value={pct}
+            label="Articles screened"
+            segments={[
+              { tone: 'include', value: total ? (nInclude / total) * 100 : 0 },
+              { tone: 'exclude', value: total ? (nExclude / total) * 100 : 0 },
+              { tone: 'uncertain', value: total ? (nUncertain / total) * 100 : 0 },
+            ]}
+            className="h-3"
+          />
+          <p className="mt-2 flex justify-between text-[13px] text-text-2 tabular-nums">
+            <span>{done.toLocaleString()} of {total.toLocaleString()} ({pct}%)</span>
+            {eta != null && <span>About {eta} min left</span>}
+          </p>
+        </div>
+      </section>
+
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <StatCard label="Include" value={nInclude} tone="include" />
+        <StatCard label="Exclude" value={nExclude} tone="exclude" />
+        <StatCard label="Uncertain (kept)" value={nUncertain} tone="uncertain" />
+        <StatCard label="Failed" value={run.error_count} tone={run.error_count ? 'error' : 'default'} />
+      </div>
+
+      {stuck && (
+        <Banner tone="warning" title="This is taking longer than usual">
+          Nothing new for 2 minutes. Large batches can pause between updates. If it stays like this,
+          pause the run and resume it. Decisions made so far are safe.
+        </Banner>
       )}
-
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '4px' }}>
-        <span style={{ fontSize: '15px', fontWeight: 500, color: 'var(--color-text-primary)' }}>
-          {isCancelled ? 'Resuming screening…' : isPaused ? 'Screening paused' : isCompleted ? 'Screening complete' : 'Screening in progress'}
-        </span>
-        {isPaused ? (
-          <button
-            onClick={handleResume}
-            style={{
-              fontSize: '12px',
-              border: '0.5px solid var(--color-border-secondary)',
-              background: 'none',
-              padding: '5px 12px',
-              borderRadius: 'var(--border-radius-md)',
-              cursor: 'pointer',
-              color: 'var(--color-text-primary)',
-            }}
-          >
-            Resume
-          </button>
-        ) : !isCancelled ? (
-          <button
-            onClick={handleCancel}
-            disabled={cancelScreening.isPending}
-            style={{
-              fontSize: '12px',
-              border: '0.5px solid var(--color-border-secondary)',
-              background: 'none',
-              padding: '5px 12px',
-              borderRadius: 'var(--border-radius-md)',
-              cursor: cancelScreening.isPending ? 'not-allowed' : 'pointer',
-              color: 'var(--color-text-secondary)',
-              opacity: cancelScreening.isPending ? 0.6 : 1,
-            }}
-          >
-            Pause
-          </button>
-        ) : null}
-      </div>
-
-      {/* Metadata strip */}
-      <div style={{ display: 'flex', gap: '16px', marginBottom: '16px', flexWrap: 'wrap' }}>
-        {criteriaVersion != null && (
-          <span style={{ fontSize: '12px', color: 'var(--color-text-secondary)' }}>
-            Criteria <strong style={{ color: 'var(--color-text-primary)' }}>v{criteriaVersion}</strong>
-          </span>
-        )}
-        <span style={{ fontSize: '12px', color: 'var(--color-text-secondary)' }}>
-          Stage <strong style={{ color: 'var(--color-text-primary)' }}>
-            {run.stage === 'abstract' ? 'Abstract' : 'Full-text'}
-          </strong>
-        </span>
-        {sources.length > 0 && (
-          <span style={{ fontSize: '12px', color: 'var(--color-text-secondary)' }}>
-            Sources <strong style={{ color: 'var(--color-text-primary)' }}>{sources.join(', ')}</strong>
-          </span>
-        )}
-        {run.started_at && (
-          <span style={{ fontSize: '12px', color: 'var(--color-text-secondary)' }}>
-            Started <strong style={{ color: 'var(--color-text-primary)' }}>{formatTime(run.started_at)}</strong>
-          </span>
-        )}
-      </div>
-
-      {/* Stuck banner */}
-      {isStuck && (
-        <div
-          style={{
-            background: '#FAEEDA',
-            border: '0.5px solid #633806',
-            borderRadius: 'var(--border-radius-md)',
-            padding: '10px 14px',
-            marginBottom: 16,
-          }}
+      {run.error_count > 0 && !active && (
+        <Banner
+          tone="error"
+          title={`${run.error_count.toLocaleString()} ${run.error_count === 1 ? 'article' : 'articles'} could not be screened`}
+          action={
+            <Button asChild size="sm" variant="outline">
+              <Link to={`/projects/${projectId}/screening/results?run_id=${run.id}&tab=error`}>Retry failed</Link>
+            </Button>
+          }
         >
-          <p style={{ fontSize: 13, fontWeight: 500, color: '#633806', margin: 0 }}>
-            Screening seems slow
-          </p>
-          <p style={{ fontSize: 12, color: '#633806', marginTop: 2, marginBottom: 0 }}>
-            No progress in the last 2 minutes. Large batches can take a few minutes between updates;
-            if this persists, pause and resume the run.
-          </p>
-        </div>
+          These usually fail on rate limits. They have no decision yet; retrying only re-sends them.
+        </Banner>
       )}
 
-      {/* Progress bar */}
-      <div
-        style={{
-          height: '10px',
-          background: 'var(--color-background-secondary)',
-          borderRadius: '99px',
-          overflow: 'hidden',
-          marginBottom: '8px',
-        }}
-      >
-        <div
-          style={{
-            height: '100%',
-            borderRadius: '99px',
-            background: 'var(--color-text-primary)',
-            width: `${pct}%`,
-            transition: 'width 0.5s ease',
-          }}
-        />
+      <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
+        <section aria-labelledby="latest-h" className="rounded-xl border border-line bg-surface p-5">
+          <h2 id="latest-h" className="text-base font-semibold text-ink">Latest decisions</h2>
+          {recent.length === 0 ? (
+            <p className="mt-2 text-[13px] text-text-2">Decisions will appear here as they are made.</p>
+          ) : (
+            <ul className="mt-2 divide-y divide-line">
+              {recent.map((a) => (
+                <li key={a.id} className="flex items-center gap-3 py-2">
+                  <span className="min-w-0 flex-1 truncate text-[13px] text-ink" title={a.title}>{a.title}</span>
+                  <DecisionBadge decision={a.screening_result!.decision} confidence={a.screening_result!.confidence} size="sm" />
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+        <aside aria-labelledby="wrong-h" className="rounded-xl border border-line bg-surface p-5">
+          <h2 id="wrong-h" className="text-base font-semibold text-ink">If something goes wrong</h2>
+          <ul className="mt-2 list-disc space-y-1.5 pl-4 text-[13px] text-text-2">
+            <li>Paused or closed the tab: nothing is lost. Come back and press Resume.</li>
+            <li>Some articles failed: they are listed as Failed in the results and can be retried.</li>
+            <li>Connection lost: this page catches up when you reconnect.</li>
+          </ul>
+        </aside>
       </div>
-      <p style={{ fontSize: '12px', color: 'var(--color-text-secondary)', marginBottom: '20px', textAlign: 'right' }}>
-        {processed.toLocaleString()} / {total.toLocaleString()} articles
-      </p>
 
-      {/* Decision breakdown */}
-      <p style={{ fontSize: '12px', fontWeight: 500, color: 'var(--color-text-secondary)', marginBottom: '8px' }}>
-        Decisions so far
-      </p>
-      <DecisionBar label="Include" count={included} pct={incPct} color="#639922" />
-      <DecisionBar label="Exclude" count={excluded} pct={excPct} color="#791F1F" />
-      <DecisionBar label="Uncertain" count={uncertain} pct={uncPct} color="#633806" />
-
-      {run.error_count > 0 && (
-        <p style={{ marginTop: '12px', fontSize: '12px', color: 'var(--color-text-secondary)' }}>
-          Errors: <span style={{ color: '#791F1F', fontWeight: 500 }}>{run.error_count}</span>
-        </p>
-      )}
+      <ConfirmDialog
+        open={confirming}
+        title="Pause this run?"
+        description={`${done.toLocaleString()} decisions so far are kept. You can resume from where it stopped.`}
+        confirmLabel="Pause run"
+        pending={cancel.isPending}
+        onConfirm={() =>
+          cancel.mutate(run.id, {
+            onSuccess: () => setConfirming(false),
+            onError: (e) => toast.error(e.message),
+          })
+        }
+        onCancel={() => setConfirming(false)}
+      />
     </div>
   )
 }

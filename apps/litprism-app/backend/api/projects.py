@@ -3,11 +3,12 @@ from typing import Annotated
 from db.engine import get_db
 from db.models import Article, Criteria, Project, ScreeningResult
 from dependencies import CurrentUser, OwnedProject
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from services import activity, sample
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.schemas import ProjectCreate, ProjectOut, ProjectUpdate
+from api.schemas import ProjectCreate, ProjectOut, ProjectUpdate, SampleProjectCreate
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
@@ -53,6 +54,7 @@ async def _with_stats(db: AsyncSession, projects: list[Project]) -> list[Project
     )
     screened: dict[str, int] = {}
     included: dict[str, int] = {}
+    uncertain: dict[str, int] = {}
     for project_id, decision, n in (
         await db.execute(
             select(ranked.c.project_id, ranked.c.d, func.count())
@@ -63,11 +65,14 @@ async def _with_stats(db: AsyncSession, projects: list[Project]) -> list[Project
         screened[project_id] = screened.get(project_id, 0) + n
         if decision == "include":
             included[project_id] = n
+        elif decision == "uncertain":
+            uncertain[project_id] = n
 
     for item in out:
         item.article_count = articles.get(item.id, 0)
         item.screened_count = screened.get(item.id, 0)
         item.included_count = included.get(item.id, 0)
+        item.uncertain_count = uncertain.get(item.id, 0)
         item.has_criteria = item.id in with_criteria
     return out
 
@@ -82,9 +87,49 @@ async def create_project(body: ProjectCreate, user: CurrentUser, db: DB) -> Proj
         owner_id=user.id,
     )
     db.add(project)
+    await db.flush()
+    await activity.record(
+        db,
+        project.id,
+        activity.PROJECT_CREATED,
+        f"Created the review \u201c{project.name}\u201d.",
+        user_id=user.id,
+    )
     await db.commit()
     await db.refresh(project)
     return project
+
+
+@router.post("/sample", response_model=ProjectOut, status_code=status.HTTP_201_CREATED)
+async def create_sample_project(
+    body: SampleProjectCreate, user: CurrentUser, db: DB, response: Response
+) -> ProjectOut:
+    """One-click sample review: the bundled dataset's records and criteria, ready to screen.
+
+    Returns the user's existing sample (200) unless `fresh` is set. Never starts screening.
+    """
+    dataset = sample.load(body.slug)
+    if dataset is None:
+        raise HTTPException(status_code=404, detail="Unknown sample dataset.")
+    if not body.fresh:
+        existing = (
+            (
+                await db.execute(
+                    select(Project)
+                    .where(Project.owner_id == user.id, Project.sample_slug == body.slug)
+                    .order_by(Project.created_at.desc())
+                )
+            )
+            .scalars()
+            .first()
+        )
+        if existing is not None:
+            response.status_code = status.HTTP_200_OK
+            return (await _with_stats(db, [existing]))[0]
+    project = await sample.create_sample_project(db, dataset, user.id)
+    await db.commit()
+    await db.refresh(project)
+    return (await _with_stats(db, [project]))[0]
 
 
 @router.get("", response_model=list[ProjectOut])

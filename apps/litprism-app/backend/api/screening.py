@@ -1,17 +1,26 @@
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from db.engine import get_db
 from db.models import Article, Project, ScreeningResult, ScreeningRun
 from db.models import Criteria as DBCriteria
-from dependencies import get_owned_project, require_member
+from dependencies import CurrentUser, OwnedProject, get_owned_project, require_member
+from enums import ExclusionReason
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from litprism.screen.criteria import Criteria
 from litprism.screen.models import ReviewType as ScreenReviewType
 from litprism.screen.screener import Screener
-from services.label_check import compare, parse_labels
-from services.screening import get_fulltext_eligible_articles
+from services import activity, sample, spotcheck
+from services.exclusion import suggest_reason
+from services.label_check import (
+    LabelRow,
+    NothingScreenedError,
+    compare_project,
+    norm_doi,
+    parse_labels,
+)
+from services.screening import fulltext_candidates_stmt, get_fulltext_eligible_articles
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tasks.screening import screen_coordinator
@@ -31,6 +40,8 @@ from api.schemas import (
     ScreeningRunCreate,
     ScreeningRunOut,
     ScreeningRunUpdate,
+    SpotcheckSummaryOut,
+    SpotcheckVerdictRequest,
 )
 
 router = APIRouter(
@@ -53,7 +64,7 @@ async def screening_preview(
 
     # 2. Build screen-package Criteria
     criteria = Criteria(
-        review_type=ScreenReviewType(project.review_type),
+        review_type=to_screen_review_type(project.review_type),
         inclusion=body.criteria.inclusion,
         exclusion=body.criteria.exclusion,
     )
@@ -110,6 +121,23 @@ async def screening_preview(
 # ---------------------------------------------------------------------------
 
 
+def to_screen_review_type(review_type: str) -> ScreenReviewType:
+    """The one place a project's review type becomes the screen package's `ReviewType`."""
+    return ScreenReviewType(review_type)
+
+
+def _spotcheck_settings(review_type: str, body: ScreeningRunCreate) -> tuple[float, int]:
+    """The run's spot-check rate and minimum: the request's, else the review type's default.
+    A rate of 0 means off (also the default for rapid, literature and state-of-the-art)."""
+    if body.spotcheck_rate is not None:
+        return body.spotcheck_rate, body.spotcheck_min or 0
+    return spotcheck.default_settings(review_type) or (0.0, 0)
+
+
+def _stage_label(stage: str) -> str:
+    return "full-text" if stage == "fulltext" else "title and abstract"
+
+
 @router.post(
     "/{project_id}/screening/run",
     status_code=202,
@@ -120,6 +148,7 @@ async def create_or_resume_screening_run(
     project_id: str,
     body: ScreeningRunCreate,
     db: DB,
+    user: CurrentUser,
 ) -> ScreeningRunOut:
     """
     Creates a new screening run or resumes an existing incomplete one.
@@ -166,6 +195,15 @@ async def create_or_resume_screening_run(
         if existing_run.status == "paused":
             existing_run.status = "pending"
         existing_run.resumed_at = datetime.now(UTC)
+        await activity.record(
+            db,
+            project_id,
+            activity.SCREENING_RESUMED,
+            f"Resumed {_stage_label(existing_run.stage)} screening "
+            f"(criteria version {active_criteria.version}).",
+            user_id=user.id,
+            detail={"run_id": existing_run.id, "stage": existing_run.stage},
+        )
         await db.commit()
         screen_coordinator.delay(existing_run.id)
         return existing_run
@@ -175,6 +213,7 @@ async def create_or_resume_screening_run(
         await db.scalar(select(func.count(Article.id)).where(Article.project_id == project_id))
     ) or 0
 
+    rate, minimum = _spotcheck_settings(project.review_type, body)
     new_run = ScreeningRun(
         id=str(uuid.uuid4()),
         project_id=project_id,
@@ -185,9 +224,25 @@ async def create_or_resume_screening_run(
         screened_count=0,
         error_count=0,
         chunk_size=body.chunk_size,
+        spotcheck_rate=rate,
+        spotcheck_min=minimum,
         created_at=datetime.now(UTC),
     )
     db.add(new_run)
+    await activity.record(
+        db,
+        project_id,
+        activity.SCREENING_STARTED,
+        f"Started {_stage_label(body.stage)} screening of {total_articles} articles "
+        f"(criteria version {active_criteria.version}).",
+        user_id=user.id,
+        detail={
+            "run_id": new_run.id,
+            "stage": body.stage,
+            "criteria_version": active_criteria.version,
+            "total_articles": total_articles,
+        },
+    )
     await db.commit()
     screen_coordinator.delay(new_run.id)
     return new_run
@@ -250,6 +305,7 @@ async def resume_screening_run(
     project_id: str,
     run_id: str,
     db: DB,
+    user: CurrentUser,
 ) -> ScreeningRunOut:
     run = await db.get(ScreeningRun, run_id)
     if run is None or run.project_id != project_id:
@@ -266,6 +322,14 @@ async def resume_screening_run(
         )
     run.status = "pending"
     run.resumed_at = datetime.now(UTC)
+    await activity.record(
+        db,
+        project_id,
+        activity.SCREENING_RESUMED,
+        f"Resumed {_stage_label(run.stage)} screening.",
+        user_id=user.id,
+        detail={"run_id": run.id, "stage": run.stage},
+    )
     await db.commit()
     screen_coordinator.delay(run.id)
     return run
@@ -292,6 +356,7 @@ async def delete_screening_run(
     project_id: str,
     run_id: str,
     db: DB,
+    user: CurrentUser,
 ) -> None:
     run = await db.get(ScreeningRun, run_id)
     if run is None or run.project_id != project_id:
@@ -314,6 +379,14 @@ async def delete_screening_run(
     # Delete associated results then the run itself
     for r in results:
         await db.delete(r)
+    await activity.record(
+        db,
+        project_id,
+        activity.SCREENING_CANCELLED,
+        f"Discarded a {_stage_label(run.stage)} screening run with {len(results)} results.",
+        user_id=user.id,
+        detail={"run_id": run_id, "stage": run.stage},
+    )
     await db.delete(run)
     await db.commit()
 
@@ -323,6 +396,7 @@ async def cancel_screening_run(
     project_id: str,
     run_id: str,
     db: DB,
+    user: CurrentUser,
 ) -> ScreeningRunOut:
     run = await db.get(ScreeningRun, run_id)
     if run is None or run.project_id != project_id:
@@ -333,6 +407,15 @@ async def cancel_screening_run(
             detail=f"Cannot pause a run with status '{run.status}'",
         )
     run.status = "paused"
+    await activity.record(
+        db,
+        project_id,
+        activity.SCREENING_PAUSED,
+        f"Paused {_stage_label(run.stage)} screening at {run.screened_count} "
+        f"of {run.total_articles} articles.",
+        user_id=user.id,
+        detail={"run_id": run.id, "stage": run.stage},
+    )
     await db.commit()
     return run
 
@@ -346,9 +429,12 @@ def _effective_decision(sr: ScreeningResult) -> str:
     return sr.human_decision if sr.human_override and sr.human_decision else sr.decision
 
 
-def _result_to_out(sr: ScreeningResult) -> ScreeningResultOut:
+def _result_to_out(
+    sr: ScreeningResult, criteria_versions: dict[str, int] | None = None
+) -> ScreeningResultOut:
     hits = [CriteriaHitOut(**h) for h in (sr.criteria_hits or [])]
     return ScreeningResultOut(
+        id=sr.id,
         article_id=sr.article_id,
         decision=_effective_decision(sr),
         confidence=sr.confidence,
@@ -360,7 +446,20 @@ def _result_to_out(sr: ScreeningResult) -> ScreeningResultOut:
         human_override=sr.human_override,
         human_decision=sr.human_decision,
         human_note=sr.human_note,
+        prompt_version=sr.prompt_version,
+        criteria_version=(criteria_versions or {}).get(sr.criteria_id),
+        exclusion_reason=sr.exclusion_reason,
+        suggested_reason=suggest_reason(sr.criteria_hits) if sr.stage == "fulltext" else None,
+        spotcheck=sr.spotcheck,
+        spotcheck_verdict=sr.spotcheck_verdict,
     )
+
+
+async def _criteria_versions(project_id: str, db: AsyncSession) -> dict[str, int]:
+    rows = await db.execute(
+        select(DBCriteria.id, DBCriteria.version).where(DBCriteria.project_id == project_id)
+    )
+    return {cid: v for cid, v in rows.all()}
 
 
 @router.get("/{project_id}/screening/results", response_model=ArticleWithResultListOut)
@@ -369,6 +468,8 @@ async def list_screening_results(
     db: DB,
     run_id: str | None = Query(default=None),
     decision: str | None = Query(default=None),
+    spotcheck: Literal["pending", "done"] | None = Query(default=None),
+    fulltext_candidate: bool = Query(default=False),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
 ) -> ArticleWithResultListOut:
@@ -430,6 +531,19 @@ async def list_screening_results(
         )
         base_q = base_q.where(effective == decision)
 
+    if fulltext_candidate:
+        # Articles that go to full text: abstract include or uncertain under the active criteria.
+        active = await _get_active_criteria(project_id, db)
+        candidates = fulltext_candidates_stmt(project_id, active.id if active else None)
+        base_q = base_q.where(Article.id.in_(candidates.with_only_columns(Article.id)))
+
+    if spotcheck == "pending":
+        base_q = base_q.where(
+            ScreeningResult.spotcheck.is_(True), ScreeningResult.spotcheck_verdict.is_(None)
+        )
+    elif spotcheck == "done":
+        base_q = base_q.where(ScreeningResult.spotcheck_verdict.isnot(None))
+
     total = await db.scalar(select(func.count()).select_from(base_q.subquery()))
 
     rows = (
@@ -440,9 +554,10 @@ async def list_screening_results(
         )
     ).all()
 
+    versions = await _criteria_versions(project_id, db)
     items: list[ArticleWithResult] = []
     for article, sr in rows:
-        result_out = _result_to_out(sr) if sr is not None else None
+        result_out = _result_to_out(sr, versions) if sr is not None else None
         aw = ArticleWithResult.model_validate(article)
         aw.screening_result = result_out
         items.append(aw)
@@ -516,27 +631,77 @@ async def retry_failed_screening(
     )
 
 
+async def _apply_override(
+    db: AsyncSession,
+    project_id: str,
+    sr: ScreeningResult,
+    decision: str,
+    note: str | None,
+    exclusion_reason: ExclusionReason | None,
+    user_id: str,
+    extra_detail: dict | None = None,
+) -> None:
+    """Record a human decision on a result and log it. The caller commits."""
+    article_id = sr.article_id
+    before = _effective_decision(sr)
+    article = await db.get(Article, article_id)
+    title = (article.title if article else None) or "Untitled article"
+    if len(title) > 80:
+        title = title[:77].rstrip() + "..."
+    sr.human_override = True
+    sr.human_decision = decision
+    sr.human_note = note
+    sr.exclusion_reason = (
+        exclusion_reason.value
+        if sr.stage == "fulltext" and decision == "exclude" and exclusion_reason
+        else None
+    )
+    sr.overridden_at = datetime.now(UTC)
+    sr.overridden_by = user_id
+    await activity.record(
+        db,
+        project_id,
+        activity.DECISION_OVERRIDDEN,
+        f"Changed \u201c{title}\u201d from {before.capitalize()} to {decision.capitalize()}.",
+        user_id=user_id,
+        detail={
+            "article_id": article_id,
+            "from": before,
+            "to": decision,
+            "note": note,
+            "stage": sr.stage,
+            "exclusion_reason": sr.exclusion_reason,
+            **(extra_detail or {}),
+        },
+    )
+
+
 @router.post("/{project_id}/screening/{article_id}/override", response_model=ScreeningResultOut)
 async def override_screening_decision(
     project_id: str,
     article_id: str,
     body: HumanOverrideRequest,
     db: DB,
+    user: CurrentUser,
 ) -> ScreeningResultOut:
-    """Apply a human override to the latest screening result for an article."""
+    """Apply a human override to one screening result of an article (see HumanOverrideRequest)."""
     project = await db.get(Project, project_id)
     if project is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
 
-    sr = (
-        await db.scalars(
-            select(ScreeningResult)
-            .where(ScreeningResult.project_id == project_id)
-            .where(ScreeningResult.article_id == article_id)
-            .order_by(ScreeningResult.screened_at.desc())
-            .limit(1)
-        )
-    ).first()
+    stmt = (
+        select(ScreeningResult)
+        .where(ScreeningResult.project_id == project_id)
+        .where(ScreeningResult.article_id == article_id)
+    )
+    if body.result_id is not None:
+        stmt = stmt.where(ScreeningResult.id == body.result_id)
+    elif body.stage is not None:
+        stmt = stmt.where(ScreeningResult.stage == body.stage)
+    else:
+        # Old clients: the abstract result when there is one, else the newest result.
+        stmt = stmt.order_by((ScreeningResult.stage == "abstract").desc())
+    sr = (await db.scalars(stmt.order_by(ScreeningResult.screened_at.desc()).limit(1))).first()
 
     if sr is None:
         raise HTTPException(
@@ -544,13 +709,18 @@ async def override_screening_decision(
             detail="No screening result found for this article",
         )
 
-    sr.human_override = True
-    sr.human_decision = body.decision
-    sr.human_note = body.note
-    sr.overridden_at = datetime.now(UTC)
+    if sr.stage == "fulltext" and body.decision == "exclude" and body.exclusion_reason is None:
+        raise HTTPException(
+            status_code=422,
+            detail="A reason is required to exclude an article at full-text stage",
+        )
+
+    await _apply_override(
+        db, project_id, sr, body.decision, body.note, body.exclusion_reason, user.id
+    )
     await db.commit()
     await db.refresh(sr)
-    return _result_to_out(sr)
+    return _result_to_out(sr, await _criteria_versions(project_id, db))
 
 
 # ---------------------------------------------------------------------------
@@ -574,33 +744,41 @@ async def _fulltext_eligibility_counts(
     project_id: str, db: AsyncSession
 ) -> FulltextScreeningEligibilityOut:
     """
-    Count uncertain articles (from abstract screening) broken down by
-    full-text retrieval status.
+    Count full-text candidates (effective abstract decision include or uncertain under the
+    active criteria), broken down by retrieval status, plus how many already have a
+    full-text result.
     """
+    criteria = await _get_active_criteria(project_id, db)
+    candidates = fulltext_candidates_stmt(project_id, criteria.id if criteria else None).subquery()
     rows = (
         await db.execute(
-            # An article can be uncertain under several criteria versions — count it once.
-            select(Article.fulltext_status, func.count(Article.id.distinct()).label("n"))
-            .join(ScreeningResult, ScreeningResult.article_id == Article.id)
-            .where(
-                Article.project_id == project_id,
-                ScreeningResult.decision == "uncertain",
-                ScreeningResult.stage == "abstract",
+            select(candidates.c.fulltext_status, func.count()).group_by(
+                candidates.c.fulltext_status
             )
-            .group_by(Article.fulltext_status)
         )
     ).all()
-
-    counts: dict[str | None, int] = {r.fulltext_status: r.n for r in rows}
+    counts: dict[str | None, int] = {status: n for status, n in rows}
     retrieved = counts.get("retrieved", 0)
-    unavailable = counts.get("unavailable", 0)
-    uncertain_total = sum(counts.values())
-
+    assessed = 0
+    if criteria is not None:
+        assessed = (
+            await db.scalar(
+                select(func.count(ScreeningResult.article_id.distinct())).where(
+                    ScreeningResult.project_id == project_id,
+                    ScreeningResult.criteria_id == criteria.id,
+                    ScreeningResult.stage == "fulltext",
+                    ScreeningResult.decision != "error",
+                    ScreeningResult.article_id.in_(select(candidates.c.id)),
+                )
+            )
+            or 0
+        )
     return FulltextScreeningEligibilityOut(
         eligible=retrieved,
-        uncertain_total=uncertain_total,
+        candidates_total=sum(counts.values()),
         retrieved=retrieved,
-        unavailable=unavailable,
+        unavailable=counts.get("unavailable", 0),
+        assessed=assessed,
     )
 
 
@@ -629,10 +807,11 @@ async def start_fulltext_screening(
     project_id: str,
     body: ScreeningRunCreate,
     db: DB,
+    user: CurrentUser,
 ) -> ScreeningRunOut:
     """
-    Start a full-text screening run targeting uncertain articles that have
-    retrieved full text available.
+    Start a full-text screening run for full-text candidates (abstract include or uncertain)
+    that have retrieved full text available.
     """
     project = await db.get(Project, project_id)
     if project is None:
@@ -673,6 +852,20 @@ async def start_fulltext_screening(
         created_at=datetime.now(UTC),
     )
     db.add(run)
+    await activity.record(
+        db,
+        project_id,
+        activity.SCREENING_STARTED,
+        f"Started full-text screening of {len(to_screen)} articles "
+        f"(criteria version {criteria.version}).",
+        user_id=user.id,
+        detail={
+            "run_id": run.id,
+            "stage": "fulltext",
+            "criteria_version": criteria.version,
+            "total_articles": len(to_screen),
+        },
+    )
     await db.commit()
 
     screen_coordinator.delay(run.id)
@@ -696,31 +889,17 @@ async def label_check(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    ranked = (
-        select(
-            ScreeningResult.article_id.label("article_id"),
-            ScreeningResult.decision.label("decision"),
-            func.row_number()
-            .over(
-                partition_by=ScreeningResult.article_id,
-                order_by=ScreeningResult.screened_at.desc(),
-            )
-            .label("rn"),
-        )
-        .where(ScreeningResult.project_id == project_id, ScreeningResult.decision != "error")
-        .subquery()
-    )
-    found = (
-        await db.execute(
-            select(Article.id, Article.title, Article.doi, ranked.c.decision)
-            .join(ranked, ranked.c.article_id == Article.id)
-            .where(ranked.c.rn == 1)
-        )
-    ).all()
-    if not found:
-        raise HTTPException(status_code=409, detail="Screen some articles first.")
+    return _label_check_out(await _label_check_result(db, project_id, rows))
 
-    result = compare(rows, [(a, t, d, dec) for a, t, d, dec in found])
+
+async def _label_check_result(db: AsyncSession, project_id: str, rows):
+    try:
+        return await compare_project(db, project_id, rows)
+    except NothingScreenedError:
+        raise HTTPException(status_code=409, detail="Screen some articles first.") from None
+
+
+def _label_check_out(result) -> LabelCheckOut:
     m = result.metrics
     return LabelCheckOut(
         uploaded=result.uploaded,
@@ -734,3 +913,136 @@ async def label_check(
         missed=result.missed_total,
         missed_titles=result.missed_titles,
     )
+
+
+@router.post("/{project_id}/screening/label-check/sample", response_model=LabelCheckOut)
+async def label_check_sample(project: OwnedProject, db: DB) -> LabelCheckOut:
+    """Label check for a sample review, using the authors' decisions bundled with the dataset."""
+    dataset = sample.load(project.sample_slug) if project.sample_slug else None
+    if dataset is None:
+        raise HTTPException(status_code=404, detail="This review is not a sample review.")
+    rows = [
+        LabelRow(r["title"], norm_doi(r.get("doi")), bool(r["label"])) for r in dataset["records"]
+    ]
+    return _label_check_out(await _label_check_result(db, project.id, rows))
+
+
+# ---------------------------------------------------------------------------
+# Human spot-check of model exclusions (Session 18.5)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/{project_id}/screening/spotcheck-summary", response_model=SpotcheckSummaryOut)
+async def spotcheck_summary(project_id: str, db: DB) -> SpotcheckSummaryOut:
+    """Progress and the estimated miss rate for the latest run that has a spot-check."""
+    run = (
+        await db.scalars(
+            select(ScreeningRun)
+            .where(ScreeningRun.project_id == project_id, ScreeningRun.stage == "abstract")
+            .where(ScreeningRun.spotcheck_rate > 0)
+            .order_by(ScreeningRun.created_at.desc())
+            .limit(1)
+        )
+    ).first()
+    if run is None:
+        return SpotcheckSummaryOut(enabled=False)
+
+    rows = (
+        await db.execute(
+            select(ScreeningResult.spotcheck_verdict, func.count())
+            .where(
+                ScreeningResult.screening_run_id == run.id,
+                ScreeningResult.spotcheck.is_(True),
+            )
+            .group_by(ScreeningResult.spotcheck_verdict)
+        )
+    ).all()
+    by_verdict = {v: n for v, n in rows}
+    confirmed = by_verdict.get("confirmed", 0)
+    overturned = by_verdict.get("overturned", 0)
+    checked = confirmed + overturned
+    excluded_total = (
+        await db.scalar(
+            select(func.count()).where(
+                ScreeningResult.screening_run_id == run.id, ScreeningResult.decision == "exclude"
+            )
+        )
+    ) or 0
+    interval = spotcheck.wilson_interval(overturned, checked)
+    return SpotcheckSummaryOut(
+        enabled=True,
+        run_id=run.id,
+        rate=run.spotcheck_rate,
+        minimum=run.spotcheck_min,
+        excluded_total=excluded_total,
+        sample_size=sum(by_verdict.values()),
+        checked=checked,
+        confirmed=confirmed,
+        overturned=overturned,
+        estimated_miss_rate=overturned / checked if checked else None,
+        ci_low=interval[0] if interval else None,
+        ci_high=interval[1] if interval else None,
+        advice=spotcheck.advice(checked, overturned),
+    )
+
+
+@router.post("/{project_id}/screening/{article_id}/spotcheck", response_model=ScreeningResultOut)
+async def spotcheck_verdict(
+    project_id: str,
+    article_id: str,
+    body: SpotcheckVerdictRequest,
+    db: DB,
+    user: CurrentUser,
+) -> ScreeningResultOut:
+    """Confirm a sampled model exclusion, or overturn it (which applies a normal override)."""
+    sr = (
+        await db.scalars(
+            select(ScreeningResult)
+            .where(ScreeningResult.project_id == project_id)
+            .where(ScreeningResult.article_id == article_id)
+            .where(ScreeningResult.spotcheck.is_(True))
+            .order_by(ScreeningResult.screened_at.desc())
+            .limit(1)
+        )
+    ).first()
+    if sr is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="This article is not in the spot-check sample",
+        )
+    if sr.spotcheck_verdict is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="This article was already spot-checked"
+        )
+
+    if body.verdict == "overturned":
+        await _apply_override(
+            db,
+            project_id,
+            sr,
+            body.decision,
+            body.note,
+            None,
+            user.id,
+            extra_detail={"spotcheck": True},
+        )
+        sr.spotcheck_verdict = "overturned"
+    else:
+        article = await db.get(Article, article_id)
+        title = (article.title if article else None) or "Untitled article"
+        if len(title) > 80:
+            title = title[:77].rstrip() + "..."
+        sr.spotcheck_verdict = "confirmed"
+        if body.note:
+            sr.human_note = body.note
+        await activity.record(
+            db,
+            project_id,
+            activity.SPOTCHECK_CONFIRMED,
+            f"Spot-check: confirmed the exclusion of \u201c{title}\u201d.",
+            user_id=user.id,
+            detail={"article_id": article_id, "note": body.note},
+        )
+    await db.commit()
+    await db.refresh(sr)
+    return _result_to_out(sr, await _criteria_versions(project_id, db))

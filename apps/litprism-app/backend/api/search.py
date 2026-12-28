@@ -1,13 +1,22 @@
 import asyncio
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Any
 
 import httpx
 from config import settings
 from db.engine import AsyncSessionLocal, get_db
-from db.models import Article, Project, SearchRun, SourceQuery, UploadArticle, UploadRecord
-from dependencies import get_owned_project, get_ws_manager
+from db.models import (
+    Article,
+    DeduplicationLog,
+    Project,
+    ScreeningResult,
+    SearchRun,
+    SourceQuery,
+    UploadArticle,
+    UploadRecord,
+)
+from dependencies import CurrentUser, get_owned_project, get_ws_manager
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -19,9 +28,11 @@ from fastapi import (
     status,
 )
 from litprism.pubmed.parser import parse_xml
+from services import activity
 from services.auth import AuthError, authenticate_token, owns_project
 from services.pipeline import run_search
 from services.query_translator import QueryTranslator
+from services.screening import active_criteria_id
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -29,8 +40,11 @@ from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponen
 from ws import ConnectionManager
 
 from api.schemas import (
+    ArticleCountsOut,
     ArticleListOut,
     ArticleOut,
+    DuplicateListOut,
+    DuplicateOut,
     EnrichmentStatusOut,
     SearchPreviewRequest,
     SearchPreviewResponse,
@@ -401,6 +415,7 @@ async def execute_search_run(
     background_tasks: BackgroundTasks,
     db: DB,
     ws_manager: WS,
+    user: CurrentUser,
 ) -> SearchRun:
     run = await _get_run_or_404(run_id, project_id, db)
     if run.status != "draft":
@@ -411,6 +426,14 @@ async def execute_search_run(
 
     run.status = "locked"
     run.locked_at = datetime.now(UTC)
+    await activity.record(
+        db,
+        project_id,
+        activity.SEARCH_LOCKED,
+        "Locked the search and started running it.",
+        user_id=user.id,
+        detail={"run_id": run_id, "sources": run.sources},
+    )
     await db.flush()
     await db.commit()
 
@@ -437,10 +460,27 @@ async def list_project_articles(
     upload_record_id: str | None = Query(None),
     enrichment_status: str | None = Query(None),
     missing: str | None = Query(None),
+    view: str = Query("kept", pattern="^(kept|no_abstract|not_screened)$"),
+    q: str | None = Query(None),
+    source: str | None = Query(None),
+    year: int | None = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
 ) -> ArticleListOut:
     filters = [Article.project_id == project_id]
+    active_id = await active_criteria_id(project_id, db)
+    filters.extend(_view_filters(project_id, view, active_id))
+    if q and q.strip():
+        like = f"%{q.strip().lower()}%"
+        filters.append(
+            func.lower(Article.title).like(like)
+            | func.lower(func.coalesce(Article.abstract, "")).like(like)
+        )
+    if source:
+        filters.append(Article.source == source)
+    if year:
+        start, end = date(year, 1, 1), date(year, 12, 31)
+        filters.append(Article.pub_date.between(start, end))
 
     if source_query_id:
         sq_result = await db.execute(select(SourceQuery).where(SourceQuery.id == source_query_id))
@@ -498,12 +538,109 @@ async def list_project_articles(
         .all()
     )
 
-    return ArticleListOut(
-        items=[ArticleOut.model_validate(a) for a in items],
-        total=total,
-        page=page,
-        page_size=page_size,
+    decisions = await _latest_decisions(db, [a.id for a in items], active_id)
+    out_items = []
+    for a in items:
+        out = ArticleOut.model_validate(a)
+        out.decision = decisions.get(a.id)
+        out_items.append(out)
+
+    return ArticleListOut(items=out_items, total=total, page=page, page_size=page_size)
+
+
+def _view_filters(project_id: str, view: str, criteria_id: str | None) -> list[Any]:
+    """Extra WHERE clauses for the article tabs (kept = every article still in the project)."""
+    if view == "no_abstract":
+        return [Article.abstract.is_(None) | (func.trim(Article.abstract) == "")]
+    if view == "not_screened":
+        # Same meaning as get_unscreened_articles(): no result under the active criteria,
+        # and an error tombstone does not count as screened. No criteria: nothing is screened.
+        if criteria_id is None:
+            return []
+        screened = select(ScreeningResult.article_id).where(
+            ScreeningResult.project_id == project_id,
+            ScreeningResult.criteria_id == criteria_id,
+            ScreeningResult.decision != "error",
+        )
+        return [Article.id.not_in(screened)]
+    return []
+
+
+async def _latest_decisions(
+    db: AsyncSession, article_ids: list[str], criteria_id: str | None
+) -> dict[str, str]:
+    """Latest decision per article under the active criteria; none without criteria."""
+    if not article_ids or criteria_id is None:
+        return {}
+    rows = await db.execute(
+        select(ScreeningResult)
+        .where(
+            ScreeningResult.article_id.in_(article_ids),
+            ScreeningResult.criteria_id == criteria_id,
+            ScreeningResult.decision != "error",
+        )
+        .order_by(ScreeningResult.screened_at)
     )
+    out: dict[str, str] = {}
+    for r in rows.scalars():  # later rows overwrite earlier ones
+        out[r.article_id] = (
+            r.human_decision if r.human_override and r.human_decision else r.decision
+        )
+    return out
+
+
+@router.get("/projects/{project_id}/articles/counts", response_model=ArticleCountsOut)
+async def article_counts(project_id: str, db: DB) -> ArticleCountsOut:
+    active_id = await active_criteria_id(project_id, db)
+
+    async def count(view: str) -> int:
+        stmt = select(func.count(Article.id)).where(
+            Article.project_id == project_id, *_view_filters(project_id, view, active_id)
+        )
+        return (await db.execute(stmt)).scalar_one()
+
+    duplicates = (
+        await db.execute(
+            select(func.count(DeduplicationLog.id)).where(DeduplicationLog.project_id == project_id)
+        )
+    ).scalar_one()
+    return ArticleCountsOut(
+        kept=await count("kept"),
+        duplicates=duplicates,
+        no_abstract=await count("no_abstract"),
+        not_screened=await count("not_screened"),
+    )
+
+
+@router.get("/projects/{project_id}/duplicates", response_model=DuplicateListOut)
+async def list_duplicates(
+    project_id: str,
+    db: DB,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+) -> DuplicateListOut:
+    where = DeduplicationLog.project_id == project_id
+    total = (await db.execute(select(func.count(DeduplicationLog.id)).where(where))).scalar_one()
+    rows = await db.execute(
+        select(DeduplicationLog, Article.title)
+        .join(Article, Article.id == DeduplicationLog.kept_article_id)
+        .where(where)
+        .order_by(DeduplicationLog.id)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    items = [
+        DuplicateOut(
+            id=log.id,
+            duplicate_title=log.duplicate_title,
+            kept_article_id=log.kept_article_id,
+            kept_title=kept_title,
+            match_type=log.match_type,
+            similarity_score=log.similarity_score,
+        )
+        for log, kept_title in rows.all()
+    ]
+    return DuplicateListOut(items=items, total=total, page=page, page_size=page_size)
 
 
 @router.get(

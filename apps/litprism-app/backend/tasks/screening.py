@@ -77,7 +77,9 @@ async def _dispatch_unscreened(screening_run_id: str) -> None:
             run.status = "completed"
             run.completed_at = datetime.now(UTC)
             await db.commit()
+            await _assign_spotcheck(db, run)
             await _publish_complete(db, run)
+            await _record_finished(db, run)
             return
 
         now = datetime.now(UTC)
@@ -117,6 +119,7 @@ async def _run_chunk(screening_run_id: str, article_ids: list[str]) -> None:
     from db.models import Article, Criteria, Project, ScreeningResult, ScreeningRun
     from litprism.screen.criteria import Criteria as ScreenCriteria
     from litprism.screen.models import ReviewType as ScreenReviewType
+    from litprism.screen.prompts import PROMPT_VERSION
     from litprism.screen.screener import Screener
     from services.screening import write_tombstone
     from sqlalchemy import select
@@ -192,6 +195,7 @@ async def _run_chunk(screening_run_id: str, article_ids: list[str]) -> None:
                     model_used=model_used,
                     llm_provider=screener._config.provider,  # type: ignore[union-attr]
                     screened_at=now,
+                    prompt_version=PROMPT_VERSION,
                 )
             )
             decisions.append((article.id, "uncertain", 0.0))
@@ -212,6 +216,7 @@ async def _run_chunk(screening_run_id: str, article_ids: list[str]) -> None:
                     model_used=result.model_used,
                     llm_provider=result.llm_provider,
                     screened_at=now,
+                    prompt_version=PROMPT_VERSION,
                 )
             )
             decisions.append((result.article_id, result.decision, result.confidence))
@@ -243,6 +248,7 @@ async def _run_chunk(screening_run_id: str, article_ids: list[str]) -> None:
                     model_used="content-filter",
                     llm_provider=screener._config.provider,  # type: ignore[union-attr]
                     screened_at=now,
+                    prompt_version=PROMPT_VERSION,
                 )
             )
             decisions.append((error.article_id, "uncertain", 0.0))
@@ -307,6 +313,91 @@ def _publish_progress(
     )
 
 
+async def _assign_spotcheck(db: AsyncSession, run) -> None:
+    """Pick the random sample of this run's model excludes for the human spot-check.
+
+    Idempotent (a re-dispatched task never re-draws) and never raises: the run is already
+    completed, and a missing sample can be spotted from the summary.
+    """
+    run_id = run.id
+    try:
+        from db.models import ScreeningResult, ScreeningRun
+        from services.spotcheck import select_sample
+        from sqlalchemy import func, select
+
+        run = await db.get(ScreeningRun, run_id)
+        if run.stage != "abstract" or not run.spotcheck_rate:
+            return
+        already = await db.scalar(
+            select(func.count()).where(
+                ScreeningResult.screening_run_id == run_id, ScreeningResult.spotcheck.is_(True)
+            )
+        )
+        if already:
+            return
+        rows = (
+            await db.scalars(
+                select(ScreeningResult)
+                .where(ScreeningResult.screening_run_id == run_id)
+                .where(ScreeningResult.decision == "exclude")
+                .where(ScreeningResult.human_override.is_(False))
+            )
+        ).all()
+        by_article = {r.article_id: r for r in rows}
+        for article_id in select_sample(
+            run_id, list(by_article), run.spotcheck_rate, run.spotcheck_min
+        ):
+            by_article[article_id].spotcheck = True
+        await db.commit()
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not pick the spot-check sample of run %s", run_id, exc_info=True)
+
+
+async def _record_finished(db: AsyncSession, run) -> None:
+    """Write the run's completed (or failed) event to the activity log. Never raises."""
+    run_id = run.id
+    try:
+        from db.models import ActivityEvent, ScreeningRun
+        from services import activity
+        from sqlalchemy import select
+
+        await db.refresh(run)
+        run = await db.get(ScreeningRun, run_id)
+        # Idempotent: concurrent chunks and re-dispatched tasks both reach this point.
+        existing = await db.scalar(
+            select(ActivityEvent.id)
+            .where(
+                ActivityEvent.project_id == run.project_id,
+                ActivityEvent.kind.in_([activity.SCREENING_COMPLETED, activity.SCREENING_FAILED]),
+                ActivityEvent.detail["run_id"].as_string() == run_id,
+            )
+            .limit(1)
+        )
+        if existing is not None:
+            return
+        total = run.screened_count or 0
+        errors = run.error_count or 0
+        stage = "full-text" if run.stage == "fulltext" else "title and abstract"
+        if total and errors >= total:
+            kind = activity.SCREENING_FAILED
+            summary = f"{stage.capitalize()} screening failed: all {total} articles errored."
+        else:
+            kind = activity.SCREENING_COMPLETED
+            summary = f"Finished {stage} screening of {total} articles"
+            summary += f" ({errors} could not be screened)." if errors else "."
+        await activity.record(
+            db,
+            run.project_id,
+            kind,
+            summary,
+            detail={"run_id": run.id, "stage": run.stage, "screened": total, "errors": errors},
+        )
+        await db.commit()
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not record completion of run %s", run_id, exc_info=True)
+        await db.rollback()  # leave the session usable for whatever runs next
+
+
 async def _publish_complete(db: AsyncSession, run) -> None:
     """Announce a finished run with its decision counts. Never fails the task: the run is
     already marked completed, and a retry would only repeat the work."""
@@ -346,6 +437,7 @@ async def _maybe_complete_run(
 
     from db.models import ScreeningRun
     from services.screening import get_fulltext_eligible_articles, get_unscreened_articles
+    from sqlalchemy import update
 
     if stage == "fulltext":
         remaining = await get_fulltext_eligible_articles(project_id, db, criteria_id=criteria_id)
@@ -355,12 +447,20 @@ async def _maybe_complete_run(
     if remaining:
         return
 
+    # Atomic transition: of several chunks finishing together, only one flips running → completed.
+    flipped = await db.execute(
+        update(ScreeningRun)
+        .where(ScreeningRun.id == run_id, ScreeningRun.status == "running")
+        .values(status="completed", completed_at=datetime.now(UTC))
+    )
+    await db.commit()
+    db.expire_all()
     run = await db.get(ScreeningRun, run_id)
-    if run and run.status == "running":
-        run.status = "completed"
-        run.completed_at = datetime.now(UTC)
-        await db.commit()
+    if run and flipped.rowcount == 1:
+        await _assign_spotcheck(db, run)
+        # Tell the browser first: the activity log is secondary and must never hold it back.
         await _publish_complete(db, run)
+        await _record_finished(db, run)
 
 
 # ~15k tokens; keeps a single paper from blowing the model's context window.
