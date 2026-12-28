@@ -1,9 +1,21 @@
 name: Deploy to server
 
-# Manual only: start it from the Actions tab. Deploys the backend to the Linux server described
-# in apps/litprism-app/DEPLOY.md (Docker Compose: Caddy, API, worker, Redis).
+# Deploys the backend to the Linux server described in apps/litprism-app/DEPLOY.md (Docker
+# Compose: Caddy, API, worker, Redis). Start it from the Actions tab, or let a merge into
+# feat/ui-redesign that touches the backend deploy it (the developer tests the preview against
+# api.litprism.org while the redesign is built). Drop the push trigger once PR #105 is merged.
 on:
   workflow_dispatch:
+  push:
+    branches: [feat/ui-redesign]
+    paths:
+      - "apps/litprism-app/backend/**"
+      - "apps/litprism-app/Dockerfile"
+      - "apps/litprism-app/docker-entrypoint.sh"
+      - "apps/litprism-app/server/**"
+      - "packages/**"
+      - "uv.lock"
+      - ".github/workflows/deploy-server.yml"
 
 concurrency:
   group: deploy-server
