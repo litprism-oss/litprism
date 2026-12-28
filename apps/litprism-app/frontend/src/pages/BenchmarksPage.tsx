@@ -38,6 +38,14 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
       <details>
         <summary className="cursor-pointer text-[13px]">Source and criteria</summary>
         {ds.source && <p className="mt-1.5 text-xs text-text-2">{ds.source}</p>}
+        {ds.slug === 'wilson-disease' && (
+          <p className="mt-1.5 text-xs">
+            <a href="/samples/records.ris" download className="text-primary underline">
+              Download the sample files
+            </a>{' '}
+            <span className="text-text-2">(records, criteria and labels, for another tool)</span>
+          </p>
+        )}
         <ul className="mt-1.5 list-disc pl-5 text-xs">
           {ds.criteria.inclusion.map((c) => (
             <li key={c}>Include: {c}</li>

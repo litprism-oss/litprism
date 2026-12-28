@@ -6,7 +6,7 @@ import { ProjectGrid } from '@/components/projects/ProjectGrid'
 import { PageHeader } from '@/components/common/PageHeader'
 import { EmptyState } from '@/components/common/EmptyState'
 import { Banner } from '@/components/common/Banner'
-import { SampleData } from '@/components/SampleData'
+import { SampleReviewCard } from '@/components/projects/SampleReviewCard'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
@@ -66,7 +66,7 @@ export function DashboardPage() {
             description="Tell LitPrism your question and it drafts the eligibility criteria for you. Then you find articles, screen them and report."
             actions={newReview}
           />
-          <SampleData />
+          <SampleReviewCard />
         </div>
       ) : (
         <>
@@ -120,7 +120,7 @@ export function DashboardPage() {
 
           {!isLoading && (
             <div className="mt-8 space-y-4">
-              <SampleData />
+              <SampleReviewCard />
               <Link
                 to="/benchmarks"
                 className="flex min-h-11 items-center justify-between rounded-xl border border-line bg-surface px-4 text-ink hover:border-line-strong focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"

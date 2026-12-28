@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { FileUp } from 'lucide-react'
-import { SampleData } from '@/components/SampleData'
 import { useUploadDryRun, useUploadFile, useUploads } from '@/hooks/useUpload'
 import { useMe } from '@/hooks/useMe'
 import { UploadDropzone } from '@/components/upload/UploadDropzone'
@@ -185,8 +184,6 @@ export function UploadPage() {
             <UploadHistory projectId={projectId} uploads={uploads} />
           )}
         </section>
-
-        <SampleData />
       </div>
     </div>
   )

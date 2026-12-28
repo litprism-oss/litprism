@@ -2,6 +2,7 @@ import type {
   MeOut,
   ProjectOut,
   ProjectCreate,
+  SampleProjectCreate,
   ProjectUpdate,
   SearchRunOut,
   SearchRunCreate,
@@ -96,6 +97,8 @@ export const api = {
     get: (id: string) => request<ProjectOut>(`/projects/${id}`),
     create: (body: ProjectCreate) =>
       request<ProjectOut>('/projects', { method: 'POST', body: JSON.stringify(body) }),
+    createSample: (body: SampleProjectCreate) =>
+      request<ProjectOut>('/projects/sample', { method: 'POST', body: JSON.stringify(body) }),
     update: (id: string, body: ProjectUpdate) =>
       request<ProjectOut>(`/projects/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
     delete: (id: string) =>
@@ -240,6 +243,10 @@ export const api = {
       }
       return res.json() as Promise<LabelCheckOut>
     },
+    labelCheckSample: (projectId: string) =>
+      request<LabelCheckOut>(`/projects/${projectId}/screening/label-check/sample`, {
+        method: 'POST',
+      }),
     start: (projectId: string, body: ScreeningRunCreate) =>
       request<ScreeningRunOut>(`/projects/${projectId}/screening/run`, {
         method: 'POST',

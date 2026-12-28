@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/lib/api'
-import type { ProjectCreate, ProjectOut, ProjectUpdate } from '@/lib/types'
+import type { ProjectCreate, ProjectOut, ProjectUpdate, SampleProjectCreate } from '@/lib/types'
 
 export function useProjects() {
   return useQuery({ queryKey: ['projects'], queryFn: api.projects.list })
@@ -18,6 +18,15 @@ export function useCreateProject() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (body: ProjectCreate) => api.projects.create(body),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['projects'] }),
+  })
+}
+
+/** One-click sample review: returns the existing sample unless `fresh` is set. */
+export function useCreateSampleProject() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: SampleProjectCreate) => api.projects.createSample(body),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['projects'] }),
   })
 }

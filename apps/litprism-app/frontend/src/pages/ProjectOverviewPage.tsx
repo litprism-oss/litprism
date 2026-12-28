@@ -16,6 +16,7 @@ import { Banner } from '@/components/common/Banner'
 import { ReviewTypeBadge } from '@/components/projects/ReviewTypeBadge'
 import { EditProjectDialog } from '@/components/projects/EditProjectDialog'
 import { Button } from '@/components/ui/button'
+import { SampleGuide } from '@/components/projects/SampleGuide'
 import { RecentActivity } from '@/components/projects/RecentActivity'
 import type { ScreeningRunOut } from '@/lib/types'
 
@@ -149,6 +150,8 @@ export function ProjectOverviewPage() {
           </Button>
         }
       />
+
+      {project.sample_slug && <SampleGuide project={project} />}
 
       <section
         aria-labelledby="next-step"
