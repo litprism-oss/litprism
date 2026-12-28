@@ -80,7 +80,8 @@ with a fresh context. A merge into `feat/ui-redesign` starts the next run at onc
 trigger); a schedule every 3 h is the fallback.
 
 **1. Sync.** `git fetch origin && git checkout feat/ui-redesign && git pull`, then read
-`docs/STATUS.md`. In scope: rows 17.2–18.6 (17.5 may become 17.5a/17.5b) and any `fix/…` rows below them.
+`docs/STATUS.md`. In scope: rows 17.2–18.6 (17.5 may become 17.5a/17.5b) and any `fix/…` or `infra/…` rows below them (an `infra/…` spec may change CI and deploy
+files as it says; running a deploy stays forbidden).
 A `⏳` row comes before **Finish** even when the PR into `dev` is open: the fix lands on
 `feat/ui-redesign` and that PR updates by itself.
 

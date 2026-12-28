@@ -14,6 +14,7 @@ docs/*.md
 !docs/litprism-session17.*.md
 !docs/litprism-session18.*.md
 !docs/litprism-fix-ui-redesign-review.md
+!docs/litprism-infra-server.md
 
 # Environment variables
 .env

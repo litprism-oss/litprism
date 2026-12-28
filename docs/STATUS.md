@@ -64,6 +64,7 @@ The canonical product spec is `docs/litprism-spec-v7.md` (local only).
 | 18.5 — Spot-check | — | Random sample of model excludes, verdicts, miss-rate estimate | ✅ Built (PR #103) |
 | 18.6 — Reporting AI use | — | PRISMA automation/human split, methods text, readiness checklist | ✅ Built (PR #104) |
 | fix/ui-redesign-review | — | Review findings on PR #105: full-text eligibility (include + uncertain), calibration errors, 5,000 cap, stale criteria, abstract exclude, dates, complete event | ✅ Built (PR #106) |
+| infra/server | — | Backend moves from Azure to one Linux server (Oracle Cloud Always Free A1; Hetzner fallback): Docker Compose (API, worker, Redis, Caddy), cloud-init, Deploy to server workflow, DEPLOY.md | ⏳ |
 ---
 
 
@@ -110,3 +111,4 @@ Read only the current session's doc; older ones describe superseded states.
 | 18.5 | `docs/litprism-session18.5-spot-check.md` | `feat/spot-check` |
 | 18.6 | `docs/litprism-session18.6-reporting-ai.md` | `feat/reporting-ai` |
 | fix/ui-redesign-review | `docs/litprism-fix-ui-redesign-review.md` | `fix/ui-redesign-review` |
+| infra/server | `docs/litprism-infra-server.md` | `infra/server` |
