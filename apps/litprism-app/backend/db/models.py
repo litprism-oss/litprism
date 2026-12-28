@@ -54,6 +54,8 @@ class Project(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     research_question: Mapped[str | None] = mapped_column(Text, nullable=True)
     review_type: Mapped[str] = mapped_column(String, nullable=False)
+    # Slug of the bundled dataset a one-click sample review was made from (else NULL).
+    sample_slug: Mapped[str | None] = mapped_column(String, nullable=True)
     # Nullable: projects created before auth existed have no owner until the
     # bootstrap owner logs in (see dependencies.get_current_user).
     owner_id: Mapped[str | None] = mapped_column(

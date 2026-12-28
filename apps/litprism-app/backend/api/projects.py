@@ -3,12 +3,12 @@ from typing import Annotated
 from db.engine import get_db
 from db.models import Article, Criteria, Project, ScreeningResult
 from dependencies import CurrentUser, OwnedProject
-from fastapi import APIRouter, Depends, status
-from services import activity
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from services import activity, sample
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.schemas import ProjectCreate, ProjectOut, ProjectUpdate
+from api.schemas import ProjectCreate, ProjectOut, ProjectUpdate, SampleProjectCreate
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
@@ -98,6 +98,38 @@ async def create_project(body: ProjectCreate, user: CurrentUser, db: DB) -> Proj
     await db.commit()
     await db.refresh(project)
     return project
+
+
+@router.post("/sample", response_model=ProjectOut, status_code=status.HTTP_201_CREATED)
+async def create_sample_project(
+    body: SampleProjectCreate, user: CurrentUser, db: DB, response: Response
+) -> ProjectOut:
+    """One-click sample review: the bundled dataset's records and criteria, ready to screen.
+
+    Returns the user's existing sample (200) unless `fresh` is set. Never starts screening.
+    """
+    dataset = sample.load(body.slug)
+    if dataset is None:
+        raise HTTPException(status_code=404, detail="Unknown sample dataset.")
+    if not body.fresh:
+        existing = (
+            (
+                await db.execute(
+                    select(Project)
+                    .where(Project.owner_id == user.id, Project.sample_slug == body.slug)
+                    .order_by(Project.created_at.desc())
+                )
+            )
+            .scalars()
+            .first()
+        )
+        if existing is not None:
+            response.status_code = status.HTTP_200_OK
+            return (await _with_stats(db, [existing]))[0]
+    project = await sample.create_sample_project(db, dataset, user.id)
+    await db.commit()
+    await db.refresh(project)
+    return (await _with_stats(db, [project]))[0]
 
 
 @router.get("", response_model=list[ProjectOut])

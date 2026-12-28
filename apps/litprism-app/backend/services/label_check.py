@@ -8,7 +8,10 @@ import re
 from dataclasses import dataclass
 from types import SimpleNamespace
 
+from db.models import Article, ScreeningResult
 from litprism.screen.benchmark import Metrics, compute_metrics
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 LABEL_COLUMNS = ("label", "label_included", "included", "include", "decision", "relevant")
 _POSITIVE = {"1", "1.0", "true", "yes", "y", "include", "included"}
@@ -75,16 +78,22 @@ def compare(
     articles: list[tuple[str, str, str | None, str]],  # (id, title, doi, ai_decision)
 ) -> LabelCheck:
     by_doi = {norm_doi(a[2]): a for a in articles if norm_doi(a[2])}
-    by_title = {norm_title(a[1]): a for a in articles}
+    by_title: dict[str, list[tuple[str, str, str | None, str]]] = {}
+    for a in articles:
+        by_title.setdefault(norm_title(a[1]), []).append(a)
     labels: dict[str, bool] = {}
     results: list[SimpleNamespace] = []
     titles: dict[str, str] = {}
     unmatched = 0
     for row in rows:
-        art = (by_doi.get(row.doi) if row.doi else None) or by_title.get(norm_title(row.title))
+        art = by_doi.get(row.doi) if row.doi else None
         if art is None or art[0] in labels:
-            if art is None:
-                unmatched += 1
+            # Records that share a title are paired one to one, in file order.
+            art = next(
+                (a for a in by_title.get(norm_title(row.title), []) if a[0] not in labels), None
+            )
+        if art is None:
+            unmatched += 1
             continue
         labels[art[0]] = row.label
         titles[art[0]] = art[1]
@@ -99,3 +108,36 @@ def compare(
         missed_titles=[titles[i] for i in missed[:20]],
         missed_total=len(missed),
     )
+
+
+class NothingScreenedError(Exception):
+    """The project has no screening results to compare yet."""
+
+
+async def compare_project(db: AsyncSession, project_id: str, rows: list[LabelRow]) -> LabelCheck:
+    """Compare the latest AI decision per article (human overrides are ignored on purpose,
+    they are the reviewer's labels) with `rows`. Reads existing results only, no LLM calls."""
+    ranked = (
+        select(
+            ScreeningResult.article_id.label("article_id"),
+            ScreeningResult.decision.label("decision"),
+            func.row_number()
+            .over(
+                partition_by=ScreeningResult.article_id,
+                order_by=ScreeningResult.screened_at.desc(),
+            )
+            .label("rn"),
+        )
+        .where(ScreeningResult.project_id == project_id, ScreeningResult.decision != "error")
+        .subquery()
+    )
+    found = (
+        await db.execute(
+            select(Article.id, Article.title, Article.doi, ranked.c.decision)
+            .join(ranked, ranked.c.article_id == Article.id)
+            .where(ranked.c.rn == 1)
+        )
+    ).all()
+    if not found:
+        raise NothingScreenedError
+    return compare(rows, [(a, t, d, dec) for a, t, d, dec in found])
