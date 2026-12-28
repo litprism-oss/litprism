@@ -10,11 +10,13 @@
 # It contains no secrets and is safe to run twice.
 
 users:
+  # Keep the image's admin user (ubuntu on Oracle) and the SSH key given in the console.
+  - default
   - name: deploy
     groups: [docker]
     shell: /bin/bash
     lock_passwd: true
-    sudo: false
+    sudo: null
     ssh_authorized_keys:
       - REPLACE_WITH_PUBLIC_KEY
 
@@ -28,8 +30,6 @@ packages:
   - gnupg
   - unattended-upgrades
   - fail2ban
-  - iptables-persistent
-  - ufw
 
 write_files:
   - path: /etc/ssh/sshd_config.d/99-litprism.conf
@@ -88,7 +88,9 @@ write_files:
         done
         netfilter-persistent save
       else
-        # Images without those rules (Hetzner): ufw.
+        # Images without those rules (Hetzner): ufw. Installed only here: it conflicts with
+        # iptables-persistent, which the Oracle images ship with.
+        DEBIAN_FRONTEND=noninteractive apt-get install -y ufw
         ufw allow 22/tcp
         ufw allow 80/tcp
         ufw allow 443/tcp
