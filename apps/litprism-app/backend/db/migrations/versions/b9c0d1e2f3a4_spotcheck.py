@@ -2,8 +2,8 @@
 
 Additive only: nullable run settings and a defaulted flag on results.
 
-Revision ID: a7b8c9d0e1f2
-Revises: f6a7b8c9d0e1
+Revision ID: b9c0d1e2f3a4
+Revises: a7b8c9d0e1f2
 Create Date: 2026-12-27 14:00:00
 
 """
@@ -13,8 +13,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "a7b8c9d0e1f2"
-down_revision: str | Sequence[str] | None = "f6a7b8c9d0e1"
+revision: str = "b9c0d1e2f3a4"
+down_revision: str | Sequence[str] | None = "a7b8c9d0e1f2"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
