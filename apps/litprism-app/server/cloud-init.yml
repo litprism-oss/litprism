@@ -1,0 +1,116 @@
+#cloud-config
+# LitPrism server bootstrap. Paste this whole file into the "cloud-init" / "user data" box when you
+# create the instance (Oracle Cloud or Hetzner, Ubuntu 24.04, arm64 or amd64).
+#
+# BEFORE YOU PASTE: replace REPLACE_WITH_PUBLIC_KEY below with your SSH public key, the single
+# line from ~/.ssh/litprism_deploy.pub (it starts with "ssh-ed25519 AAAA...").
+#
+# It creates the `deploy` user, installs Docker, unattended-upgrades and fail2ban, opens ports
+# 80 and 443 in the host firewall, adds 2 GB of swap and prepares /opt/litprism.
+# It contains no secrets and is safe to run twice.
+
+users:
+  - name: deploy
+    groups: [docker]
+    shell: /bin/bash
+    lock_passwd: true
+    sudo: false
+    ssh_authorized_keys:
+      - REPLACE_WITH_PUBLIC_KEY
+
+ssh_pwauth: false
+disable_root: true
+
+package_update: true
+packages:
+  - ca-certificates
+  - curl
+  - gnupg
+  - unattended-upgrades
+  - fail2ban
+  - iptables-persistent
+  - ufw
+
+write_files:
+  - path: /etc/ssh/sshd_config.d/99-litprism.conf
+    permissions: "0644"
+    content: |
+      PermitRootLogin no
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+  - path: /etc/apt/apt.conf.d/52litprism-unattended
+    permissions: "0644"
+    content: |
+      Unattended-Upgrade::Automatic-Reboot "true";
+      Unattended-Upgrade::Automatic-Reboot-Time "04:00";
+  - path: /etc/docker/daemon.json
+    permissions: "0644"
+    content: |
+      {
+        "log-driver": "local",
+        "log-opts": { "max-size": "10m", "max-file": "3" }
+      }
+  - path: /etc/sysctl.d/99-litprism-swap.conf
+    permissions: "0644"
+    content: |
+      vm.swappiness=10
+  - path: /usr/local/sbin/litprism-bootstrap.sh
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      # Idempotent: every step checks before it acts.
+      set -euo pipefail
+
+      # --- Docker Engine + compose plugin from Docker's apt repo (arm64 and amd64) ---
+      if ! command -v docker >/dev/null 2>&1; then
+        install -m 0755 -d /etc/apt/keyrings
+        curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+        chmod a+r /etc/apt/keyrings/docker.asc
+        . /etc/os-release
+        echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu ${VERSION_CODENAME} stable" \
+          > /etc/apt/sources.list.d/docker.list
+        apt-get update
+        DEBIAN_FRONTEND=noninteractive apt-get install -y \
+          docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+      fi
+      systemctl restart docker
+      systemctl enable docker
+
+      # --- Host firewall: exactly one of the two cases applies, never both ---
+      if [ -f /etc/iptables/rules.v4 ] && grep -q "REJECT" /etc/iptables/rules.v4; then
+        # Oracle Ubuntu images: iptables rules reject everything except SSH.
+        for port in 80 443; do
+          if ! iptables -C INPUT -p tcp --dport "$port" -j ACCEPT 2>/dev/null; then
+            # Insert before the REJECT rule (fall back to the top of the chain).
+            pos="$(iptables -L INPUT --line-numbers -n | awk '$2=="REJECT"{print $1; exit}')"
+            iptables -I INPUT "${pos:-1}" -p tcp --dport "$port" -j ACCEPT
+          fi
+        done
+        netfilter-persistent save
+      else
+        # Images without those rules (Hetzner): ufw.
+        ufw allow 22/tcp
+        ufw allow 80/tcp
+        ufw allow 443/tcp
+        ufw --force enable
+      fi
+
+      # --- 2 GB swap ---
+      if ! swapon --show | grep -q /swapfile; then
+        if [ ! -f /swapfile ]; then
+          fallocate -l 2G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=2048
+          chmod 600 /swapfile
+          mkswap /swapfile
+        fi
+        swapon /swapfile
+      fi
+      grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+      sysctl --system >/dev/null
+
+      # --- App directory ---
+      install -d -o deploy -g deploy -m 0755 /opt/litprism
+      systemctl enable --now fail2ban unattended-upgrades
+      systemctl reload ssh || systemctl reload sshd || true
+
+runcmd:
+  - [bash, /usr/local/sbin/litprism-bootstrap.sh]
