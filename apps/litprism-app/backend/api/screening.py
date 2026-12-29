@@ -462,6 +462,8 @@ def _result_to_out(
         human_decision=sr.human_decision,
         human_note=sr.human_note,
         prompt_version=sr.prompt_version,
+        temperature=sr.temperature,
+        seed=sr.seed,
         criteria_version=(criteria_versions or {}).get(sr.criteria_id),
         exclusion_reason=sr.exclusion_reason,
         suggested_reason=suggest_reason(sr.criteria_hits) if sr.stage == "fulltext" else None,
