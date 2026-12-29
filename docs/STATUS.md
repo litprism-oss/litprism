@@ -68,7 +68,7 @@ The canonical product spec is `docs/litprism-spec-v7.md` (local only).
 | feat/sample-review | — | One-click sample review: no file downloads; creates a review with the 150 records and criteria, a guide on its Overview, and one-click compare with the authors' decisions | ✅ Built (PR #109) |
 | fix/screening-runs | — | Duplicate screening from overlapping runs: one result per article (unique index + cleanup), one active run per stage, Retry failed reuses the run, watchdog sees scheduled retries, capped progress, review-wide tiles | ✅ Built (PR #110) |
 | fix/screening-reliability | — | Retry every transient LLM failure (6 tries, jitter), one chunk at a time per run, one automatic second pass in the same run, seed/temperature for repeatable answers (Gemini 3 keeps 1.0), benchmark on the same path | ✅ Built (PR #111) |
-| feat/screening-variants | — | Compare screening strategies on the benchmarks (baseline, two-pass, per-criterion, few-shot; any model): strategy runs, compare table, workflow report; reviews unchanged | 🔍 PR open |
+| feat/screening-variants | — | Compare screening strategies on the benchmarks (baseline, two-pass, per-criterion, few-shot; any model): strategy runs, compare table, workflow report; reviews unchanged | ✅ Built (PR #112) |
 ---
 
 
