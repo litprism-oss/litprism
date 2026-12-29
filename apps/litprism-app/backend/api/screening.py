@@ -482,6 +482,8 @@ async def list_screening_results(
     project_id: str,
     db: DB,
     run_id: str | None = Query(default=None),
+    criteria_id: str | None = Query(default=None),
+    stage: Literal["abstract", "fulltext"] | None = Query(default=None),
     decision: str | None = Query(default=None),
     spotcheck: Literal["pending", "done"] | None = Query(default=None),
     fulltext_candidate: bool = Query(default=False),
@@ -497,6 +499,12 @@ async def list_screening_results(
     # Legacy rows (screening_run_id IS NULL) are attributed to the run whose criteria_id
     # matches — fallback for results written before the migration added this column.
     sr_filter = ScreeningResult.project_id == project_id
+    # The review's current numbers for a stage under one criteria version, whichever run
+    # wrote each result.
+    if criteria_id:
+        sr_filter = sr_filter & (ScreeningResult.criteria_id == criteria_id)
+    if stage:
+        sr_filter = sr_filter & (ScreeningResult.stage == stage)
     if run_id:
         target_run = await db.get(ScreeningRun, run_id)
         if target_run is None or target_run.project_id != project_id:

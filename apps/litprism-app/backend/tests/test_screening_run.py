@@ -420,7 +420,7 @@ async def test_resume_running_run_rejected(client, db, project_id, criteria_id, 
 async def test_run_endpoint_does_not_redispatch_running_run(
     client, db, project_id, criteria_id, mock_coordinator
 ):
-    run_id = await _running_run(client, db, project_id)
+    await _running_run(client, db, project_id)
     mock_coordinator.reset_mock()
 
     resp = await client.post(f"/projects/{project_id}/screening/run", json={"stage": "abstract"})

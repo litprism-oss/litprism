@@ -852,3 +852,30 @@ async def test_retry_failed_reuses_the_same_run(harness):
     assert await h.max_rows_per_article("abstract") == 1
     events = (await h.client.get(f"/projects/{project_id}/activity")).json()
     assert any("Retried 1 articles" in e["summary"] for e in events["items"])
+
+
+async def test_results_can_be_counted_per_criteria_version_and_stage(harness):
+    h = harness
+    project_id, criteria_id = await _project_with_criteria(h)
+    await _add_articles(h, project_id, ["INC a", "EXC b", "ERR c"])
+    await _start_run(h, project_id, stage="abstract")
+    await h.drain()
+
+    async def total(**params):
+        resp = await h.client.get(
+            f"/projects/{project_id}/screening/results",
+            params={"criteria_id": criteria_id, "stage": "abstract", "page_size": 1, **params},
+        )
+        return resp.json()["total"]
+
+    assert [await total(decision=d) for d in ("include", "exclude", "uncertain", "error")] == [
+        1,
+        1,
+        0,
+        1,
+    ]
+    resp = await h.client.get(
+        f"/projects/{project_id}/screening/results",
+        params={"stage": "fulltext", "decision": "include"},
+    )
+    assert resp.json()["total"] == 0
