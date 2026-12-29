@@ -17,6 +17,7 @@ docs/*.md
 !docs/litprism-infra-server.md
 !docs/litprism-feat-sample-review.md
 !docs/litprism-fix-screening-runs.md
+!docs/litprism-fix-screening-reliability.md
 
 # Environment variables
 .env
