@@ -51,6 +51,7 @@ def test_gemini_call_kwargs_use_litellm_gemini_route_and_json_mode():
         "messages": [{"role": "user", "content": "hello"}],
         "api_key": "k",
         "response_format": {"type": "json_object"},
+        "seed": 42,  # Gemini 3.x: no temperature, the default 1.0 is recommended
     }
 
 
@@ -110,3 +111,37 @@ def test_set_values_are_still_respected(monkeypatch):
     config = from_env()
     assert config.model == "qwen2.5:7b"
     assert config.timeout == 45.0
+
+
+# --- repeatable answers: temperature and seed -----------------------------------------------
+
+
+def _kw(config):
+    return _build_call_kwargs(config, "p")
+
+
+def test_openai_azure_and_ollama_get_temperature_zero_and_seed():
+    from litprism.screen.llm import AzureOpenAIConfig, OllamaConfig
+
+    for config in (
+        OpenAIConfig(api_key="k"),
+        AzureOpenAIConfig(api_key="k", azure_endpoint="https://x", azure_deployment="d"),
+        OllamaConfig(),
+    ):
+        kwargs = _kw(config)
+        assert kwargs["temperature"] == 0.0
+        assert kwargs["seed"] == 42
+
+
+def test_gemini_3_keeps_default_temperature_but_sends_the_seed():
+    for model in ("gemini-3.5-flash-lite", "gemini-3-pro", "gemini-3.1-flash"):
+        kwargs = _kw(GeminiConfig(api_key="k", model=model))
+        assert "temperature" not in kwargs
+        assert kwargs["seed"] == 42
+
+
+def test_older_gemini_gets_temperature_zero_and_seed():
+    for model in ("gemini-1.5-flash", "gemini-2.0-flash", "gemini-2.5-pro"):
+        kwargs = _kw(GeminiConfig(api_key="k", model=model))
+        assert kwargs["temperature"] == 0.0
+        assert kwargs["seed"] == 42

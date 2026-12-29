@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from litprism.screen.criteria import Criteria
-from litprism.screen.llm import OpenAIConfig
+from litprism.screen.llm import OpenAIConfig, sampling_settings
 from litprism.screen.models import CriteriaAssessment
 from litprism.screen.screener import Screener
 
@@ -85,6 +85,16 @@ async def test_include_path_end_to_end():
     assert result.criteria_hits[0].assessment == CriteriaAssessment.CONFIRMED
     assert result.criteria_hits[1].assessment == CriteriaAssessment.CONFIRMED
     assert result.criteria_hits[2].assessment == CriteriaAssessment.REFUTED
+
+
+async def test_result_records_the_sampling_settings():
+    screener = Screener(_LLM_CONFIG)
+    article = _Article(id="pmid:2", title="Probiotic RCT", abstract=_INCLUDE_ABSTRACT)
+    include_json = (FIXTURES / "include_response.json").read_text()
+    with patch(_PATCH, AsyncMock(return_value=include_json)):
+        result = await screener._screen_one(article, _INCLUDE_CRITERIA, stage="abstract")
+    assert result.seed == 42
+    assert result.temperature == sampling_settings(_LLM_CONFIG)[0]
 
 
 # ---------------------------------------------------------------------------

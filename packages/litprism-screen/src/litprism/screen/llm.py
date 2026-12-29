@@ -46,8 +46,35 @@ class OllamaConfig(BaseModel):
 LLMConfig = OpenAIConfig | AzureOpenAIConfig | GeminiConfig | OllamaConfig
 
 
+SEED = 42
+
+_GEMINI_VERSION = re.compile(r"gemini-(\d+)")
+
+
+def sampling_settings(config: LLMConfig) -> tuple[float | None, int]:
+    """(temperature, seed) sent with every call; temperature None = provider default.
+
+    Gemini 3.x keeps its default of 1.0: Google's Gemini 3 guide recommends it and warns that
+    lower values can cause looping and degraded output. Everything else gets temperature 0.
+    """
+    if isinstance(config, GeminiConfig):
+        match = _GEMINI_VERSION.search(config.model)
+        if match and int(match.group(1)) >= 3:
+            return None, SEED
+    return 0.0, SEED
+
+
 def _build_call_kwargs(config: LLMConfig, prompt: str) -> dict:
     """Translate a config + prompt into kwargs for litellm.acompletion."""
+    kwargs = _provider_kwargs(config, prompt)
+    temperature, seed = sampling_settings(config)
+    if temperature is not None:
+        kwargs["temperature"] = temperature
+    kwargs["seed"] = seed
+    return kwargs
+
+
+def _provider_kwargs(config: LLMConfig, prompt: str) -> dict:
     messages = [{"role": "user", "content": prompt}]
     if isinstance(config, OpenAIConfig):
         return {"model": config.model, "messages": messages, "api_key": config.api_key}
