@@ -2,14 +2,20 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from db.engine import get_db
-from db.models import BenchmarkDataset, BenchmarkRun
+from db.models import BenchmarkDataset, BenchmarkRecord, BenchmarkRun
 from dependencies import CurrentUser, Member
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from litprism.screen.strategies import get_strategy
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tasks.benchmark import run_benchmark
 
-from api.schemas import BenchmarkDatasetOut, BenchmarkRunOut
+from api.schemas import (
+    BenchmarkCompareRow,
+    BenchmarkDatasetOut,
+    BenchmarkRunIn,
+    BenchmarkRunOut,
+)
 
 router = APIRouter(prefix="/benchmarks", tags=["benchmarks"])
 DB = Annotated[AsyncSession, Depends(get_db)]
@@ -64,10 +70,55 @@ async def list_benchmarks(_: CurrentUser, db: DB) -> list[BenchmarkDatasetOut]:
     return out
 
 
+@router.get("/compare", response_model=list[BenchmarkCompareRow])
+async def compare_benchmarks(_: CurrentUser, db: DB) -> list[BenchmarkCompareRow]:
+    """Per dataset x strategy x model, the latest completed run's metrics. No LLM calls."""
+    await _expire_stale(db)
+    rows = (
+        await db.execute(
+            select(BenchmarkRun, BenchmarkDataset)
+            .join(BenchmarkDataset, BenchmarkDataset.id == BenchmarkRun.dataset_id)
+            .where(BenchmarkRun.status == "completed", BenchmarkRun.metrics.is_not(None))
+            .order_by(BenchmarkRun.completed_at.desc(), BenchmarkRun.created_at.desc())
+        )
+    ).all()
+    seen: set[tuple[str, str, str | None]] = set()
+    out: list[BenchmarkCompareRow] = []
+    for run, ds in rows:  # newest first: the first row of each key is the latest run
+        model = run.model_used or run.model
+        key = (ds.slug, run.strategy, model)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(
+            BenchmarkCompareRow(
+                dataset_slug=ds.slug,
+                dataset_name=ds.name,
+                strategy=run.strategy,
+                model=model,
+                run_id=run.id,
+                completed_at=run.completed_at,
+                metrics=run.metrics,
+                calls=run.calls,
+                input_tokens=run.input_tokens,
+                output_tokens=run.output_tokens,
+                duration_seconds=run.duration_seconds,
+                excluded_from_scoring=run.excluded_from_scoring,
+            )
+        )
+    out.sort(key=lambda r: (r.dataset_name, r.strategy, r.model or ""))
+    return out
+
+
 @router.post("/{slug}/run", response_model=BenchmarkRunOut, status_code=status.HTTP_202_ACCEPTED)
-async def start_benchmark(slug: str, user: Member, db: DB) -> BenchmarkRunOut:
-    """Screen a built-in dataset with the configured LLM. One run at a time, because it
-    spends LLM calls and the free tier rate-limits quickly."""
+async def start_benchmark(
+    slug: str, user: Member, db: DB, body: BenchmarkRunIn | None = None
+) -> BenchmarkRunOut:
+    """Screen a built-in dataset with the configured LLM, using the chosen strategy (and
+    optionally another model). One run at a time, because it spends LLM calls and the free
+    tier rate-limits quickly."""
+    body = body or BenchmarkRunIn()
+    strategy = get_strategy(body.strategy)
     await _expire_stale(db)
     ds = (
         await db.execute(select(BenchmarkDataset).where(BenchmarkDataset.slug == slug))
@@ -83,12 +134,26 @@ async def start_benchmark(slug: str, user: Member, db: DB) -> BenchmarkRunOut:
         raise HTTPException(
             status_code=409, detail="A benchmark is already running. Wait for it to finish."
         )
-    run = BenchmarkRun(dataset_id=ds.id, owner_id=user.id, status="pending", total=ds.record_count)
+    with_abstract = await db.scalar(
+        select(func.count())
+        .select_from(BenchmarkRecord)
+        .where(BenchmarkRecord.dataset_id == ds.id, BenchmarkRecord.abstract.is_not(None))
+    )
+    run = BenchmarkRun(
+        dataset_id=ds.id,
+        owner_id=user.id,
+        status="pending",
+        total=ds.record_count,
+        strategy=body.strategy,
+        model=(body.model or "").strip() or None,
+    )
     db.add(run)
     await db.commit()
     await db.refresh(run)
     run_benchmark.delay(run.id)
-    return BenchmarkRunOut.model_validate(run)
+    out = BenchmarkRunOut.model_validate(run)
+    out.estimated_calls = (with_abstract or 0) * strategy.calls_per_record
+    return out
 
 
 @router.get("/runs/{run_id}", response_model=BenchmarkRunOut)

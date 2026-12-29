@@ -565,8 +565,36 @@ class BenchmarkRunOut(BaseModel):
     error: str | None = None
     created_at: datetime
     completed_at: datetime | None = None
+    strategy: str = "baseline"
+    model: str | None = None
+    calls: int = 0
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    duration_seconds: float | None = None
+    excluded_from_scoring: int = 0
+    estimated_calls: int | None = None  # set when a run is started
 
     model_config = {"from_attributes": True}
+
+
+class BenchmarkRunIn(BaseModel):
+    strategy: Literal["baseline", "two-pass", "per-criterion", "few-shot"] = "baseline"
+    model: str | None = Field(default=None, max_length=200)
+
+
+class BenchmarkCompareRow(BaseModel):
+    dataset_slug: str
+    dataset_name: str
+    strategy: str
+    model: str | None = None
+    run_id: str
+    completed_at: datetime | None = None
+    metrics: dict
+    calls: int = 0
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    duration_seconds: float | None = None
+    excluded_from_scoring: int = 0
 
 
 class BenchmarkDatasetOut(BaseModel):

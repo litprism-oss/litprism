@@ -1,7 +1,7 @@
 """Built-in benchmark datasets: seeding, API and the Celery task logic."""
 
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, patch
+from unittest.mock import MagicMock, patch
 
 from db.models import BenchmarkDataset, BenchmarkRecord, BenchmarkRun
 from litprism.screen.models import ScreeningResult
@@ -70,7 +70,8 @@ async def test_task_scores_the_run(db):
         ]
         return out, []
 
-    screener = AsyncMock()
+    screener = MagicMock()
+    screener.calls = 150
     screener.ascreen_batch = fake_batch
     from tasks import benchmark as task
 
@@ -130,9 +131,108 @@ def test_benchmark_screens_through_the_same_path_as_a_review():
 
     import tasks.benchmark as benchmark
     import tasks.screening as screening
+    from litprism.screen import strategies
 
     for module in (benchmark, screening):
         source = inspect.getsource(module)
         assert "Screener.from_env()" in source  # default config and concurrency, no overrides
-        assert "ascreen_batch(" in source
         assert "litellm.acompletion" not in source and "call_llm" not in source
+    assert "ascreen_batch(" in inspect.getsource(screening)
+    # The benchmark's baseline strategy is the very call a review makes.
+    assert "strategy.screen(" in inspect.getsource(benchmark)
+    assert "ascreen_batch(" in inspect.getsource(strategies.Baseline)
+
+
+async def test_start_with_strategy_model_and_estimate(client, db):
+    await seed_datasets(db)
+    slug = (await client.get("/benchmarks")).json()[0]["slug"]
+    with patch("api.benchmarks.run_benchmark.delay"):
+        resp = await client.post(
+            f"/benchmarks/{slug}/run", json={"strategy": "two-pass", "model": " gemini-x "}
+        )
+    assert resp.status_code == 202, resp.text
+    body = resp.json()
+    with_abstract = await db.scalar(
+        select(func.count())
+        .select_from(BenchmarkRecord)
+        .where(BenchmarkRecord.abstract.is_not(None))
+        .where(BenchmarkRecord.dataset_id == (await db.get(BenchmarkRun, body["id"])).dataset_id)
+    )
+    assert body["strategy"] == "two-pass" and body["model"] == "gemini-x"
+    assert body["estimated_calls"] == with_abstract * 2
+
+
+async def test_unknown_strategy_is_422(client, db):
+    await seed_datasets(db)
+    slug = (await client.get("/benchmarks")).json()[0]["slug"]
+    resp = await client.post(f"/benchmarks/{slug}/run", json={"strategy": "magic"})
+    assert resp.status_code == 422
+
+
+async def test_task_runs_the_strategy_and_records_cost(db):
+    await seed_datasets(db)
+    ds = (await db.execute(select(BenchmarkDataset).limit(1))).scalar_one()
+    run = BenchmarkRun(
+        dataset_id=ds.id, status="pending", total=ds.record_count, strategy="few-shot"
+    )
+    db.add(run)
+    await db.commit()
+
+    async def fake_one(article, criteria, stage, *, seed=None, examples=None):
+        assert examples and len(examples) == 6
+        return ScreeningResult(
+            article_id=article.id,
+            decision="include",
+            confidence=0.9,
+            reasoning="x",
+            criteria_hits=[],
+            model_used="fake-model",
+            llm_provider="fake",
+            stage="abstract",
+            screened_at=datetime.now(UTC),
+        )
+
+    screener = MagicMock()
+    screener.calls = 140
+    screener._screen_one = fake_one
+    from tasks import benchmark as task
+
+    with (
+        patch("litprism.screen.screener.Screener.from_env", return_value=screener),
+        patch("db.engine.AsyncSessionLocal", return_value=_Ctx(db)),
+    ):
+        await task._run(run.id)
+
+    await db.refresh(run)
+    assert run.status == "completed", run.error
+    assert run.excluded_from_scoring == 6 and run.metrics["n"] == 144
+    assert run.calls == 140 and run.duration_seconds is not None
+    assert run.input_tokens is None  # the fake provider reported no tokens
+
+
+async def test_compare_returns_latest_completed_run_per_strategy(client, db):
+    await seed_datasets(db)
+    ds = (await db.execute(select(BenchmarkDataset).limit(1))).scalar_one()
+
+    def mk(strategy, recall, when, status="completed"):
+        return BenchmarkRun(
+            dataset_id=ds.id,
+            status=status,
+            strategy=strategy,
+            model_used="m1",
+            metrics={"recall": recall, "work_saved": 0.5},
+            completed_at=datetime(2026, 12, when, tzinfo=UTC),
+        )
+
+    db.add_all(
+        [
+            mk("baseline", 0.80, 1),
+            mk("baseline", 0.90, 2),
+            mk("baseline", 0.10, 3, status="failed"),
+            mk("two-pass", 0.95, 2),
+        ]
+    )
+    await db.commit()
+    rows = (await client.get("/benchmarks/compare")).json()
+    got = {r["strategy"]: r["metrics"]["recall"] for r in rows}
+    assert got == {"baseline": 0.90, "two-pass": 0.95}

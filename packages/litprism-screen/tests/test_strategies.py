@@ -243,3 +243,20 @@ def test_with_model_and_usage():
     finally:
         usage_sink.reset(token)
     assert (sink.input_tokens, sink.output_tokens, sink.reported) == (10, 4, True)
+
+
+async def test_few_shot_in_chunks_picks_examples_from_the_whole_pool():
+    arts = _pool()
+    labels = {a.id: int(a.id) % 2 == 0 for a in arts}
+
+    async def fake(config, prompt, seed=None):
+        return _baseline_reply()
+
+    c = StrategyConfig(Screener(OpenAIConfig(api_key="k")), labels=labels, pool=arts)
+    held, scored = set(), []
+    with patch(_PATCH, fake):
+        for i in range(0, 20, 5):
+            run = await get_strategy("few-shot").screen(arts[i : i + 5], CRITERIA, config=c)
+            held |= run.excluded_ids
+            scored += [r.article_id for r in run.results]
+    assert len(held) == 6 and len(scored) == 14 and not held & set(scored)

@@ -19,6 +19,7 @@ from litprism.screen.llm import (
     call_llm,
     default_concurrency,
     sampling_settings,
+    with_model,
 )
 from litprism.screen.llm import from_env as _llm_from_env
 from litprism.screen.models import ScreenableArticle, ScreeningResult
@@ -44,6 +45,10 @@ class Screener:
         """
         config = _llm_from_env()
         return cls(config, concurrency or default_concurrency(config))
+
+    def use_model(self, model: str | None) -> None:
+        """Screen with another model (Azure: deployment) of the same provider; None keeps it."""
+        self._config = with_model(self._config, model)
 
     async def _ask(
         self, prompt: str, seed: int | None = None, model: type[BaseModel] = _LLMResponse

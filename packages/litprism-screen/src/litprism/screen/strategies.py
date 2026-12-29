@@ -45,6 +45,9 @@ class StrategyConfig:
     seed: int = SEED
     # Known labels (article id -> relevant). Only few-shot reads them, to pick its examples.
     labels: dict[str, bool] | None = None
+    # All records of the dataset when screening runs in chunks, so few-shot picks its examples
+    # from the whole set and not from the chunk at hand. None = the articles passed in.
+    pool: list[ScreenableArticle] | None = None
 
 
 class Strategy(Protocol):
@@ -259,17 +262,18 @@ class FewShot:
 
     async def screen(self, articles, criteria, *, config):
         labels = config.labels or {}
-        shots = pick_examples(articles, labels, config.seed)
+        shots = pick_examples(config.pool or articles, labels, config.seed)
         shot_ids = {a.id for a in shots}
         examples = [
             (a.title, a.abstract or "", "include" if labels[a.id] else "exclude") for a in shots
         ]
         rest = [a for a in articles if a.id not in shot_ids]
+        held_out = shot_ids & {a.id for a in articles}
         s = config.screener
         results, errors = await _gather(
             [s._screen_one(a, criteria, config.stage, examples=examples) for a in rest]  # noqa: SLF001
         )
-        return StrategyRun(results, errors, excluded_ids=shot_ids)
+        return StrategyRun(results, errors, excluded_ids=held_out)
 
 
 _STRATEGIES: dict[str, Strategy] = {
