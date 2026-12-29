@@ -16,14 +16,19 @@ def watchdog() -> None:
 
 def _in_flight_task_args() -> list[str]:
     """
-    Stringified args of every task a worker has picked up (active) or prefetched (reserved).
-    These are no longer in the Redis queue, so queue length alone can't see them.
+    Stringified args of every task a worker has picked up (active), prefetched (reserved) or is
+    holding for a countdown/ETA (scheduled, e.g. a chunk waiting on self.retry). None of these
+    are in the Redis queue, so queue length alone can't see them.
     """
     inspector = celery_app.control.inspect(timeout=2.0)
     in_flight: list[str] = []
-    for snapshot in (inspector.active(), inspector.reserved()):
+    for snapshot in (inspector.active(), inspector.reserved(), inspector.scheduled()):
         for tasks in (snapshot or {}).values():
-            in_flight.extend(f"{t.get('name')} {t.get('args')}" for t in tasks)
+            # scheduled() wraps each task as {'eta': ..., 'request': {...}}
+            in_flight.extend(
+                f"{(t.get('request') or t).get('name')} {(t.get('request') or t).get('args')}"
+                for t in tasks
+            )
     return in_flight
 
 
@@ -55,6 +60,16 @@ async def _run_watchdog() -> None:
                 continue
 
             if any(run.id in args for args in in_flight):
+                continue
+
+            # One active run per project and stage: if a sibling is in flight, its chunks are
+            # working on the same articles, so this run is not stuck.
+            siblings = [
+                r.id
+                for r in running_runs
+                if r.project_id == run.project_id and r.stage == run.stage and r.id != run.id
+            ]
+            if any(sid in args for sid in siblings for args in in_flight):
                 continue
 
             if queue_len == 0:

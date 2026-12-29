@@ -6,6 +6,8 @@ export function useScreeningResults(
   projectId: string,
   params?: {
     run_id?: string
+    criteria_id?: string
+    stage?: 'abstract' | 'fulltext'
     decision?: ScreeningDecision
     fulltext_candidate?: boolean
     page?: number

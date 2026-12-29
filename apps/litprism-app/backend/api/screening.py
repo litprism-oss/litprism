@@ -138,6 +138,22 @@ def _stage_label(stage: str) -> str:
     return "full-text" if stage == "fulltext" else "title and abstract"
 
 
+ACTIVE_RUN_MESSAGE = "Screening is still running. Wait for it to finish, or pause it."
+
+
+async def _reject_if_run_active(db: AsyncSession, project_id: str, stage: str) -> None:
+    """One active run per project and stage: a second one would screen the same articles twice."""
+    active = await db.scalar(
+        select(ScreeningRun.id)
+        .where(ScreeningRun.project_id == project_id)
+        .where(ScreeningRun.stage == stage)
+        .where(ScreeningRun.status.in_(["pending", "running"]))
+        .limit(1)
+    )
+    if active is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=ACTIVE_RUN_MESSAGE)
+
+
 @router.post(
     "/{project_id}/screening/run",
     status_code=202,
@@ -175,6 +191,8 @@ async def create_or_resume_screening_run(
             detail="No active criteria found — create criteria before screening",
         )
 
+    await _reject_if_run_active(db, project_id, body.stage)
+
     # Find an existing incomplete run for this criteria version + stage.
     existing_run = (
         await db.scalars(
@@ -188,9 +206,6 @@ async def create_or_resume_screening_run(
     ).first()
 
     if existing_run is not None:
-        # Already dispatched — re-dispatching would queue its articles a second time.
-        if existing_run.status == "running":
-            return existing_run
         # The coordinator ignores paused runs, so un-pause before re-dispatching.
         if existing_run.status == "paused":
             existing_run.status = "pending"
@@ -467,6 +482,8 @@ async def list_screening_results(
     project_id: str,
     db: DB,
     run_id: str | None = Query(default=None),
+    criteria_id: str | None = Query(default=None),
+    stage: Literal["abstract", "fulltext"] | None = Query(default=None),
     decision: str | None = Query(default=None),
     spotcheck: Literal["pending", "done"] | None = Query(default=None),
     fulltext_candidate: bool = Query(default=False),
@@ -482,6 +499,12 @@ async def list_screening_results(
     # Legacy rows (screening_run_id IS NULL) are attributed to the run whose criteria_id
     # matches — fallback for results written before the migration added this column.
     sr_filter = ScreeningResult.project_id == project_id
+    # The review's current numbers for a stage under one criteria version, whichever run
+    # wrote each result.
+    if criteria_id:
+        sr_filter = sr_filter & (ScreeningResult.criteria_id == criteria_id)
+    if stage:
+        sr_filter = sr_filter & (ScreeningResult.stage == stage)
     if run_id:
         target_run = await db.get(ScreeningRun, run_id)
         if target_run is None or target_run.project_id != project_id:
@@ -575,22 +598,26 @@ async def retry_failed_screening(
     project_id: str,
     run_id: str,
     db: DB,
+    user: CurrentUser,
 ) -> RetryFailedOut:
     """
-    Delete error tombstones from a run and re-queue those articles in a new screening run.
-    Error tombstones have decision='error' and model_used='error'.
-    Deleting them makes the articles visible to get_unscreened_articles again.
+    Re-screen the articles of a finished run that could not be screened.
+
+    Deletes the run's error tombstones, takes them off its counters and puts the SAME run back
+    to running: no new run row. Anything else still unscreened under the criteria is picked up
+    by the coordinator too, but with one active run per stage that is just the failed articles.
     """
     run = await db.get(ScreeningRun, run_id)
     if run is None or run.project_id != project_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Screening run not found")
+    await _reject_if_run_active(db, project_id, run.stage)
 
-    # Find error tombstones scoped to this run's criteria version
     error_results = (
         await db.scalars(
             select(ScreeningResult)
             .where(ScreeningResult.project_id == project_id)
             .where(ScreeningResult.criteria_id == run.criteria_id)
+            .where(ScreeningResult.stage == run.stage)
             .where(ScreeningResult.decision == "error")
         )
     ).all()
@@ -601,34 +628,30 @@ async def retry_failed_screening(
             detail="No failed articles found for this run",
         )
 
-    # Delete tombstones — articles become unscreened again
+    count = len(error_results)
+    mine = sum(1 for er in error_results if er.screening_run_id == run.id)
     for er in error_results:
         await db.delete(er)
     await db.flush()
 
-    # Create a new run to track the retry
-    retry_run = ScreeningRun(
-        id=str(uuid.uuid4()),
-        project_id=project_id,
-        criteria_id=run.criteria_id,
-        stage=run.stage,
-        status="pending",
-        total_articles=len(error_results),
-        screened_count=0,
-        error_count=0,
-        chunk_size=run.chunk_size,
-        created_at=datetime.now(UTC),
+    run.error_count = max((run.error_count or 0) - mine, 0)
+    run.screened_count = max((run.screened_count or 0) - mine, 0)
+    run.status = "running"
+    run.completed_at = None
+    run.resumed_at = datetime.now(UTC)
+    await activity.record(
+        db,
+        project_id,
+        activity.SCREENING_RESUMED,
+        f"Retried {count} articles that could not be screened.",
+        user_id=user.id,
+        detail={"run_id": run.id, "stage": run.stage, "retried": count},
     )
-    db.add(retry_run)
     await db.commit()
 
-    screen_coordinator.delay(retry_run.id)
+    screen_coordinator.delay(run.id)
 
-    return RetryFailedOut(
-        deleted=len(error_results),
-        requeued=len(error_results),
-        run_id=retry_run.id,
-    )
+    return RetryFailedOut(deleted=count, requeued=count, run_id=run.id)
 
 
 async def _apply_override(
@@ -823,6 +846,8 @@ async def start_fulltext_screening(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No active criteria — set up criteria first",
         )
+
+    await _reject_if_run_active(db, project_id, "fulltext")
 
     eligibility = await _fulltext_eligibility_counts(project_id, db)
     if eligibility.eligible == 0:

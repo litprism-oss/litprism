@@ -85,8 +85,7 @@ async def test_candidates_ignore_results_of_stale_criteria(client, db, project_i
 
 async def test_eligibility_endpoint_counts_candidates_once(client, db, project_id, criteria_id):
     names = await _seed(db, project_id, criteria_id)
-    # Duplicate abstract result for the same article must not double count.
-    db.add(_res(names["include"], project_id, criteria_id, "abstract", "include"))
+    # One abstract result per article (unique index), so each candidate counts once.
     names["uncertain"].fulltext_status = "unavailable"
     await db.commit()
 

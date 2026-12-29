@@ -435,7 +435,7 @@ async def test_running_run_is_not_redispatched(harness):
     again = await h.client.post(f"/projects/{project_id}/screening/run", json={"stage": "abstract"})
     resume = await h.client.post(f"/projects/{project_id}/screening/runs/{run_id}/resume")
 
-    assert again.status_code == 202
+    assert again.status_code == 409
     assert resume.status_code == 409
     assert len(h.queue) == queued  # nothing new dispatched
 
@@ -738,3 +738,144 @@ async def test_fulltext_runs_announce_progress_too(harness, published_events):
     }
     done = next(e for e in events if e["event"] == "screening_complete")
     assert (done["included"], done["excluded"]) == (2, 1)
+
+
+# ---------------------------------------------------------------------------
+# fix/screening-runs: one result per article, one active run, retry reuses the run
+# ---------------------------------------------------------------------------
+
+
+async def test_a_chunk_that_loses_the_race_keeps_one_result_and_counts_one(harness):
+    """Another chunk writes article a while this one is waiting on the model."""
+    from services.screening import insert_result_once
+
+    h = harness
+    project_id, criteria_id = await _project_with_criteria(h)
+    ids = await _add_articles(h, project_id, ["INC a", "INC b"])
+    run_id = await _start_run(h, project_id, stage="abstract")
+    await h.step()  # coordinator
+    h.queue.clear()
+
+    original = h.screener.ascreen_batch
+
+    async def rival_wins_first(articles, criteria, stage="abstract"):
+        async with h.factory() as s:
+            await insert_result_once(
+                s,
+                {
+                    "id": str(uuid.uuid4()),
+                    "article_id": ids["INC a"],
+                    "project_id": project_id,
+                    "criteria_id": criteria_id,
+                    "stage": "abstract",
+                    "decision": "include",
+                    "confidence": 0.5,
+                    "reasoning": "rival",
+                    "criteria_hits": [],
+                    "model_used": "m",
+                    "llm_provider": "p",
+                    "human_override": False,
+                    "spotcheck": False,
+                    "screened_at": datetime.now(UTC),
+                },
+            )
+            await s.commit()
+        return await original(articles, criteria, stage=stage)
+
+    h.screener.ascreen_batch = rival_wins_first
+    await _run_chunk(run_id, list(ids.values()))
+
+    assert await h.max_rows_per_article("abstract") == 1
+    assert len(await h.result_rows("abstract")) == 2
+    assert (await h.run(run_id)).screened_count == 1  # only article b was written by this chunk
+
+
+async def test_a_failing_tombstone_never_replaces_a_real_result(harness):
+    h = harness
+    project_id, _ = await _project_with_criteria(h)
+    ids = await _add_articles(h, project_id, ["INC a", "INC b"])
+    run_id = await _start_run(h, project_id, stage="abstract")
+    await h.drain()
+
+    await _write_chunk_tombstones(run_id, list(ids.values()), "boom")
+
+    rows = await h.result_rows("abstract")
+    assert [r.decision for r in rows] == ["include", "include"]
+    assert (await h.run(run_id)).screened_count == 2
+
+
+async def test_a_second_run_is_refused_while_one_is_active(harness):
+    h = harness
+    project_id, _ = await _project_with_criteria(h)
+    await _add_articles(h, project_id, ["INC a", "INC b"])
+    run_id = await _start_run(h, project_id, stage="abstract")
+    await h.step()  # running
+
+    again = await h.client.post(f"/projects/{project_id}/screening/run", json={"stage": "abstract"})
+    retry = await h.client.post(f"/projects/{project_id}/screening/runs/{run_id}/retry-failed")
+
+    assert again.status_code == 409
+    assert retry.status_code == 409
+    assert "still running" in retry.json()["detail"]
+    runs = (await h.client.get(f"/projects/{project_id}/screening/runs")).json()
+    assert len(runs) == 1
+
+
+async def test_retry_failed_reuses_the_same_run(harness):
+    h = harness
+    project_id, _ = await _project_with_criteria(h)
+    ids = await _add_articles(h, project_id, ["INC ok", "ERR bad", "EXC fine"])
+    run_id = await _start_run(h, project_id, stage="abstract")
+    await h.drain()
+    run = await h.run(run_id)
+    assert (run.status, run.screened_count, run.error_count) == ("completed", 3, 1)
+
+    async with h.factory() as s:  # the provider recovers
+        (await s.get(Article, ids["ERR bad"])).title = "INC bad"
+        await s.commit()
+
+    resp = await h.client.post(f"/projects/{project_id}/screening/runs/{run_id}/retry-failed")
+
+    assert resp.status_code == 202
+    assert resp.json() == {"deleted": 1, "requeued": 1, "run_id": run_id}
+    run = await h.run(run_id)
+    assert (run.status, run.screened_count, run.error_count) == ("running", 2, 0)
+    assert run.resumed_at is not None
+    assert list(h.queue) == [("coordinator", (run_id,))]
+
+    await h.drain()
+
+    run = await h.run(run_id)
+    assert (run.status, run.screened_count, run.error_count) == ("completed", 3, 0)
+    runs = (await h.client.get(f"/projects/{project_id}/screening/runs")).json()
+    assert [r["id"] for r in runs] == [run_id]
+    assert await h.max_rows_per_article("abstract") == 1
+    events = (await h.client.get(f"/projects/{project_id}/activity")).json()
+    assert any("Retried 1 articles" in e["summary"] for e in events["items"])
+
+
+async def test_results_can_be_counted_per_criteria_version_and_stage(harness):
+    h = harness
+    project_id, criteria_id = await _project_with_criteria(h)
+    await _add_articles(h, project_id, ["INC a", "EXC b", "ERR c"])
+    await _start_run(h, project_id, stage="abstract")
+    await h.drain()
+
+    async def total(**params):
+        resp = await h.client.get(
+            f"/projects/{project_id}/screening/results",
+            params={"criteria_id": criteria_id, "stage": "abstract", "page_size": 1, **params},
+        )
+        return resp.json()["total"]
+
+    assert [await total(decision=d) for d in ("include", "exclude", "uncertain", "error")] == [
+        1,
+        1,
+        0,
+        1,
+    ]
+    resp = await h.client.get(
+        f"/projects/{project_id}/screening/results",
+        params={"stage": "fulltext", "decision": "include"},
+    )
+    assert resp.json()["total"] == 0

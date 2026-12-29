@@ -297,7 +297,7 @@ export function ScreeningResultsPage() {
             )}
           </div>
         )}
-        {tab === 'error' && counts.error > 0 && (
+        {tab === 'error' && counts.error > 0 && run?.status !== 'running' && run?.status !== 'pending' && (
           <div className="mb-4">
             <Banner
               tone="error"

@@ -146,14 +146,16 @@ async def test_create_screening_run_returns_202(client, project_id, criteria_id,
 async def test_second_run_resumes_existing_incomplete(
     client, project_id, criteria_id, mock_coordinator
 ):
-    """A second POST /screening/run resumes the existing incomplete run — no new row created."""
+    """A second POST /screening/run while one is active is refused — no new row created."""
     r1 = await client.post(f"/projects/{project_id}/screening/run", json={"stage": "abstract"})
     assert r1.status_code == 202
     run_id = r1.json()["id"]
 
     r2 = await client.post(f"/projects/{project_id}/screening/run", json={"stage": "abstract"})
-    assert r2.status_code == 202
-    assert r2.json()["id"] == run_id
+    assert r2.status_code == 409
+    assert "still running" in r2.json()["detail"]
+    runs = (await client.get(f"/projects/{project_id}/screening/runs")).json()
+    assert [r["id"] for r in runs] == [run_id]
 
 
 async def test_cancel_screening_run(client, project_id, criteria_id, mock_coordinator):
@@ -304,7 +306,13 @@ async def test_fulltext_eligibility_counts_article_once_across_criteria_versions
     article = _fulltext_article(project_id, 0)
     db.add(article)
     db.add(_result(article.id, project_id, criteria_id, "abstract"))
-    db.add(_result(article.id, project_id, criteria_id, "abstract"))
+    await db.commit()
+    newer = (
+        await client.post(
+            f"/projects/{project_id}/criteria", json={"inclusion": ["Adults"], "exclusion": []}
+        )
+    ).json()["id"]
+    db.add(_result(article.id, project_id, newer, "abstract"))
     await db.commit()
 
     resp = await client.get(f"/projects/{project_id}/screening/fulltext-eligibility")
@@ -412,13 +420,12 @@ async def test_resume_running_run_rejected(client, db, project_id, criteria_id, 
 async def test_run_endpoint_does_not_redispatch_running_run(
     client, db, project_id, criteria_id, mock_coordinator
 ):
-    run_id = await _running_run(client, db, project_id)
+    await _running_run(client, db, project_id)
     mock_coordinator.reset_mock()
 
     resp = await client.post(f"/projects/{project_id}/screening/run", json={"stage": "abstract"})
 
-    assert resp.status_code == 202
-    assert resp.json()["id"] == run_id
+    assert resp.status_code == 409
     mock_coordinator.assert_not_called()
 
 
@@ -448,3 +455,24 @@ async def test_coordinator_releases_lock_after_dispatch():
 
     dispatch.assert_awaited_once_with("run-1")
     lock.release.assert_called_once()
+
+
+def test_in_flight_task_args_includes_scheduled_retries():
+    """A chunk waiting on self.retry(countdown) is neither active nor reserved."""
+    inspector = MagicMock()
+    inspector.active.return_value = {}
+    inspector.reserved.return_value = {}
+    inspector.scheduled.return_value = {
+        "w1": [
+            {
+                "eta": "2026-12-29T12:00:00",
+                "priority": 6,
+                "request": {"name": "tasks.screening.screen_chunk", "args": "['run-9', ['a']]"},
+            }
+        ]
+    }
+
+    with patch("tasks.watchdog.celery_app.control.inspect", return_value=inspector):
+        in_flight = _in_flight_task_args()
+
+    assert any("run-9" in a for a in in_flight)

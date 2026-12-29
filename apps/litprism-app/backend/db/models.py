@@ -263,6 +263,16 @@ class Criteria(Base):
 
 class ScreeningResult(Base):
     __tablename__ = "screening_results"
+    # One result per article, criteria version and stage, however many runs or retries.
+    __table_args__ = (
+        Index(
+            "uq_screening_results_article_criteria_stage",
+            "article_id",
+            "criteria_id",
+            "stage",
+            unique=True,
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     article_id: Mapped[str] = mapped_column(
