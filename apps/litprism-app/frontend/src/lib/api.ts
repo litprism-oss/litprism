@@ -38,6 +38,8 @@ import type {
   LabelCheckOut,
   BenchmarkDatasetOut,
   BenchmarkRunOut,
+  BenchmarkRunIn,
+  BenchmarkCompareRow,
   ActivityEventListOut,
   CalibrationCall,
   CalibrationItemOut,
@@ -89,8 +91,12 @@ export const api = {
   },
   benchmarks: {
     list: () => request<BenchmarkDatasetOut[]>('/benchmarks'),
-    start: (slug: string) =>
-      request<BenchmarkRunOut>(`/benchmarks/${slug}/run`, { method: 'POST' }),
+    start: (slug: string, body: BenchmarkRunIn) =>
+      request<BenchmarkRunOut>(`/benchmarks/${slug}/run`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    compare: () => request<BenchmarkCompareRow[]>('/benchmarks/compare'),
   },
   projects: {
     list: () => request<ProjectOut[]>('/projects'),

@@ -470,6 +470,36 @@ export interface BenchmarkRunOut {
   error: string | null
   created_at: string
   completed_at: string | null
+  strategy: BenchmarkStrategy
+  model: string | null
+  calls: number
+  input_tokens: number | null
+  output_tokens: number | null
+  duration_seconds: number | null
+  excluded_from_scoring: number
+  estimated_calls: number | null
+}
+
+export type BenchmarkStrategy = 'baseline' | 'two-pass' | 'per-criterion' | 'few-shot'
+
+export interface BenchmarkRunIn {
+  strategy: BenchmarkStrategy
+  model: string | null
+}
+
+export interface BenchmarkCompareRow {
+  dataset_slug: string
+  dataset_name: string
+  strategy: BenchmarkStrategy
+  model: string | null
+  run_id: string
+  completed_at: string | null
+  metrics: BenchmarkMetrics
+  calls: number
+  input_tokens: number | null
+  output_tokens: number | null
+  duration_seconds: number | null
+  excluded_from_scoring: number
 }
 
 export interface BenchmarkDatasetOut {
@@ -480,6 +510,7 @@ export interface BenchmarkDatasetOut {
   criteria: { inclusion: string[]; exclusion: string[] }
   record_count: number
   relevant_count: number
+  records_with_abstract: number
   latest_run: BenchmarkRunOut | null
 }
 

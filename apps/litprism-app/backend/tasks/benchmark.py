@@ -8,12 +8,15 @@ def run_benchmark(run_id: str) -> None:
 
 
 async def _run(run_id: str) -> None:
+    import time
     from datetime import UTC, datetime
 
     from db.engine import AsyncSessionLocal
     from db.models import BenchmarkDataset, BenchmarkRecord, BenchmarkRun
     from litprism.screen.criteria import Criteria
+    from litprism.screen.llm import Usage, usage_sink
     from litprism.screen.screener import Screener
+    from litprism.screen.strategies import StrategyConfig, get_strategy
     from services.benchmarks import CHUNK, as_article, score
     from sqlalchemy import select
 
@@ -31,22 +34,37 @@ async def _run(run_id: str) -> None:
                 ).scalars()
             )
             screener = Screener.from_env()
+            screener.use_model(run.model)
+            strategy = get_strategy(run.strategy)
+            labels = {r.id: r.label for r in records}
+            config = StrategyConfig(screener, labels=labels, pool=[as_article(r) for r in records])
+            usage, started = Usage(), time.monotonic()
+            token = usage_sink.set(usage)
             criteria = Criteria(
                 inclusion=ds.criteria["inclusion"], exclusion=ds.criteria["exclusion"]
             )
             run.status, run.total, run.processed = "running", len(records), 0
             await db.commit()
 
-            results, error_count = [], 0
-            for i in range(0, len(records), CHUNK):
-                chunk = records[i : i + CHUNK]
-                res, errs = await screener.ascreen_batch(
-                    [as_article(r) for r in chunk], criteria, stage="abstract"
-                )
-                results.extend(res)
-                error_count += len(errs)
-                run.processed = min(i + CHUNK, len(records))
-                await db.commit()
+            results, error_count, held_out = [], 0, set()
+            try:
+                for i in range(0, len(records), CHUNK):
+                    chunk = records[i : i + CHUNK]
+                    out = await strategy.screen(
+                        [as_article(r) for r in chunk], criteria, config=config
+                    )
+                    results.extend(out.results)
+                    error_count += len(out.errors)
+                    held_out |= out.excluded_ids
+                    run.processed = min(i + CHUNK, len(records))
+                    await db.commit()
+            finally:
+                usage_sink.reset(token)
+            run.calls = screener.calls
+            run.duration_seconds = round(time.monotonic() - started, 1)
+            if usage.reported:
+                run.input_tokens, run.output_tokens = usage.input_tokens, usage.output_tokens
+            run.excluded_from_scoring = len(held_out)
 
             if results:
                 run.model_used = results[0].model_used

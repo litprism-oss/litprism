@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/lib/api'
+import type { BenchmarkRunIn } from '@/lib/types'
 
 export function useBenchmarks() {
   return useQuery({
@@ -16,7 +17,20 @@ export function useBenchmarks() {
 export function useStartBenchmark() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (slug: string) => api.benchmarks.start(slug),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['benchmarks'] }),
+    mutationFn: ({ slug, ...body }: BenchmarkRunIn & { slug: string }) =>
+      api.benchmarks.start(slug, body),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['benchmarks'] })
+      qc.invalidateQueries({ queryKey: ['benchmarks', 'compare'] })
+    },
+  })
+}
+
+export function useBenchmarkCompare(anyRunning: boolean) {
+  return useQuery({
+    queryKey: ['benchmarks', 'compare'],
+    queryFn: api.benchmarks.compare,
+    // A finished run adds a row: keep the table fresh while one is in progress.
+    refetchInterval: anyRunning ? 5000 : false,
   })
 }

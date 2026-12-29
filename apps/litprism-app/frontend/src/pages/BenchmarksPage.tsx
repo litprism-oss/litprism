@@ -1,11 +1,21 @@
+import { useState } from 'react'
 import { toast } from 'sonner'
-import { useBenchmarks, useStartBenchmark } from '@/hooks/useBenchmarks'
-import type { BenchmarkDatasetOut } from '@/lib/types'
+import { useBenchmarkCompare, useBenchmarks, useStartBenchmark } from '@/hooks/useBenchmarks'
+import {
+  STRATEGIES,
+  bestBalanceKey,
+  estimatedCalls,
+  formatDuration,
+  groupByDataset,
+  rowKey,
+} from '@/lib/benchmarkCompare'
+import type { BenchmarkDatasetOut, BenchmarkStrategy } from '@/lib/types'
 import { PageHeader } from '@/components/common/PageHeader'
 import { Banner } from '@/components/common/Banner'
 import { Skeleton } from '@/components/common/Skeleton'
 import { ProgressBar } from '@/components/common/ProgressBar'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 
 const pct = (v: number | null | undefined) => (v == null ? 'n/a' : `${(v * 100).toFixed(1)}%`)
 
@@ -21,6 +31,10 @@ function Metric({ label, value, hint }: { label: string; value: string; hint: st
 
 function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
   const start = useStartBenchmark()
+  const [strategy, setStrategy] = useState<BenchmarkStrategy>('baseline')
+  const [model, setModel] = useState('')
+  const info = STRATEGIES.find((s) => s.value === strategy)!
+  const calls = estimatedCalls(ds.records_with_abstract, strategy)
   const run = ds.latest_run
   const running = run?.status === 'pending' || run?.status === 'running'
   const m = run?.status === 'completed' ? run.metrics : null
@@ -117,18 +131,117 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
           )}
           <p className="text-xs text-text-2">
             {m.errors > 0 && `${m.errors} could not be screened. `}
-            {run?.model_used && `Model: ${run.model_used}.`}
+            {run && `Strategy: ${STRATEGIES.find((s) => s.value === run.strategy)?.label ?? run.strategy}. `}
+            {run?.model_used && `Model: ${run.model_used}. `}
+            {run && run.excluded_from_scoring > 0 && `${run.excluded_from_scoring} example records were shown to the AI and left out of the scores.`}
           </p>
         </>
       )}
 
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="flex flex-col gap-1 text-[13px]">
+          <span className="font-semibold">Strategy</span>
+          <select
+            className="min-h-11 rounded-lg border border-line-strong bg-surface px-2 text-sm text-ink"
+            value={strategy}
+            onChange={(e) => setStrategy(e.target.value as BenchmarkStrategy)}
+            disabled={running}
+          >
+            {STRATEGIES.map((s) => (
+              <option key={s.value} value={s.value}>
+                {s.label}
+              </option>
+            ))}
+          </select>
+          <span className="text-xs text-text-2">{info.blurb}</span>
+        </label>
+        <label className="flex flex-col gap-1 text-[13px]">
+          <span className="font-semibold">Model (optional)</span>
+          <Input
+            className="min-h-11"
+            value={model}
+            onChange={(e) => setModel(e.target.value)}
+            placeholder="The server's default model"
+            disabled={running}
+          />
+          <span className="text-xs text-text-2">Same provider as the default; type another model name.</span>
+        </label>
+      </div>
+
       <Button
         className="min-h-11"
-        onClick={() => start.mutate(ds.slug, { onError: (e) => toast.error(e.message) })}
+        onClick={() =>
+          start.mutate(
+            { slug: ds.slug, strategy, model: model.trim() || null },
+            { onError: (e) => toast.error(e.message) },
+          )
+        }
         disabled={running || busy || start.isPending}
       >
-        {running ? 'Running…' : run ? 'Run again' : 'Run benchmark'}
+        {running ? 'Running…' : `Run ${info.label.toLowerCase()} · about ${calls.toLocaleString()} AI calls`}
       </Button>
+    </section>
+  )
+}
+
+function CompareSection({ anyRunning }: { anyRunning: boolean }) {
+  const { data } = useBenchmarkCompare(anyRunning)
+  const groups = groupByDataset(data ?? [])
+  if (groups.length === 0) return null
+  return (
+    <section className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4">
+      <div>
+        <h2 className="text-base font-semibold">Compare strategies</h2>
+        <p className="text-xs text-text-2">
+          Recall matters most: a missed study cannot be found again later. &quot;Best balance&quot; is the
+          best recall among strategies that set aside at least 30% of the records. Nothing is adopted
+          automatically.
+        </p>
+      </div>
+      {groups.map((g) => {
+        const best = bestBalanceKey(g.rows)
+        return (
+          <div key={g.slug} className="overflow-x-auto">
+            <h3 className="mb-1.5 text-[13px] font-semibold">{g.name}</h3>
+            <table className="w-full min-w-[640px] text-left text-xs">
+              <thead className="text-text-2">
+                <tr>
+                  <th className="py-1 pr-2 font-medium">Strategy</th>
+                  <th className="px-2 font-medium">Recall</th>
+                  <th className="px-2 font-medium">Precision</th>
+                  <th className="px-2 font-medium">Work saved</th>
+                  <th className="px-2 font-medium">Errors</th>
+                  <th className="px-2 font-medium">AI calls</th>
+                  <th className="px-2 font-medium">Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                {g.rows.map((r) => (
+                  <tr key={rowKey(r)} className="border-t border-line">
+                    <td className="py-1.5 pr-2">
+                      <span className="font-semibold">
+                        {STRATEGIES.find((s) => s.value === r.strategy)?.label ?? r.strategy}
+                      </span>
+                      {r.model && <span className="text-text-2"> · {r.model}</span>}
+                      {best === rowKey(r) && (
+                        <span className="ml-2 rounded-full bg-primary/10 px-2 py-0.5 font-semibold text-primary">
+                          Best balance
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-2 tabular-nums">{pct(r.metrics.recall)}</td>
+                    <td className="px-2 tabular-nums">{pct(r.metrics.precision)}</td>
+                    <td className="px-2 tabular-nums">{pct(r.metrics.work_saved)}</td>
+                    <td className="px-2 tabular-nums">{r.metrics.errors}</td>
+                    <td className="px-2 tabular-nums">{r.calls.toLocaleString()}</td>
+                    <td className="px-2 tabular-nums">{formatDuration(r.duration_seconds)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      })}
     </section>
   )
 }
@@ -172,6 +285,7 @@ export function BenchmarksPage() {
       {data?.map((ds) => (
         <DatasetCard key={ds.slug} ds={ds} busy={anyRunning} />
       ))}
+      <CompareSection anyRunning={anyRunning} />
     </div>
   )
 }

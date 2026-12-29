@@ -15,6 +15,12 @@ on:
       limit:
         description: Screen a random sample of N records (all relevant ones are kept). 0 = everything
         default: "0"
+      strategies:
+        description: 'Compare screening strategies on all four built-in datasets (ignores the three inputs above). Comma list of baseline,two-pass,per-criterion,few-shot; "all" = every strategy; leave empty for the single-dataset run above'
+        default: "all"
+      model:
+        description: Model for the strategies comparison (empty = LLM_MODEL)
+        default: ""
 
 permissions:
   contents: read
@@ -27,7 +33,31 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --package litprism-screen
+      - name: Compare strategies
+        if: ${{ inputs.strategies != '' }}
+        shell: bash
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          LLM_PROVIDER: ${{ vars.LLM_PROVIDER }}
+          LLM_MODEL: ${{ vars.LLM_MODEL }}
+          STRATEGIES: ${{ inputs.strategies }}
+          MODEL: ${{ inputs.model }}
+        run: |
+          list="$STRATEGIES"
+          if [[ "$list" == "all" ]]; then list="baseline,two-pass,per-criterion,few-shot"; fi
+          uv run --package litprism-screen python -m litprism.screen.compare \
+            apps/litprism-app/backend/services/benchmark_data/*.json \
+            --strategies "$list" --model "$MODEL" --out report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the report
+        if: ${{ inputs.strategies != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: strategy-comparison
+          path: report.md
       - name: Get dataset
+        if: ${{ inputs.strategies == '' }}
         env:
           DATASET_URL: ${{ inputs.dataset_url }}
         run: |
@@ -37,6 +67,7 @@ jobs:
             cp apps/litprism-app/frontend/public/samples/records.csv data.csv
           fi
       - name: Run benchmark
+        if: ${{ inputs.strategies == '' }}
         shell: bash
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
