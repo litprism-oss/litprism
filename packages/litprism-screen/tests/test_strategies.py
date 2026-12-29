@@ -260,3 +260,22 @@ async def test_few_shot_in_chunks_picks_examples_from_the_whole_pool():
             held |= run.excluded_ids
             scored += [r.article_id for r in run.results]
     assert len(held) == 6 and len(scored) == 14 and not held & set(scored)
+
+
+async def test_compare_report_is_a_markdown_table():
+    from litprism.screen import compare
+
+    records = [compare._Rec(str(i), f"t{i}", ABSTRACT, i % 2 == 0) for i in range(8)]
+
+    async def fake(config, prompt, seed=None):
+        return _baseline_reply()
+
+    real = Screener(OpenAIConfig(api_key="k"))
+    with (
+        patch(_PATCH, fake),
+        patch("litprism.screen.screener.Screener.from_env", return_value=real),
+    ):
+        row = await compare.run_one("Demo", records, CRITERIA, "baseline", None)
+    report = compare.markdown([row])
+    assert "| baseline | gpt-4o-mini | 100.0% |" in report and "**Demo**" in report
+    assert row.calls == 8
