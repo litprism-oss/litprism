@@ -203,6 +203,9 @@ export function ResultDetail({ article, pending, onDecide, excluding = false, on
           <p className="mt-2 text-xs text-text-3" data-testid="audit-footer">
             {result.model_used}
             {result.prompt_version ? ` · prompt v${result.prompt_version}` : ''}
+            {result.seed !== null && result.seed !== undefined
+              ? ` · ${result.temperature === null ? 'default temperature' : `temperature ${result.temperature}`}, seed ${result.seed}`
+              : ''}
             {result.criteria_version ? ` · criteria v${result.criteria_version}` : ''} recorded
           </p>
         </div>

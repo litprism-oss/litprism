@@ -29,7 +29,12 @@ from litprism.screen.exceptions import ScreeningError
 from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
-from tasks.screening import _run_chunk, _run_coordinator, _write_chunk_tombstones
+from tasks.screening import (
+    _run_auto_retry,
+    _run_chunk,
+    _run_coordinator,
+    _write_chunk_tombstones,
+)
 from tasks.watchdog import _run_watchdog
 
 from main import app
@@ -58,6 +63,12 @@ class FakeScreener:
         results, errors = [], []
         for a in articles:
             self.calls.append((a.id, stage))
+            seen_before = sum(1 for aid, _ in self.calls if aid == a.id) > 1
+            # BUSY: the provider is overloaded on the first call only; DOWN: always.
+            if "DOWN" in a.title or ("BUSY" in a.title and not seen_before):
+                cause = RuntimeError("503 Service Unavailable: the model is overloaded")
+                errors.append(ScreeningError(article_id=a.id, cause=cause))
+                continue
             if "ERR" in a.title:  # a real provider failure, unlike BLOCK (a content-policy hit)
                 cause = RuntimeError("provider exploded: key sk-secret-123")
                 errors.append(ScreeningError(article_id=a.id, cause=cause))
@@ -79,6 +90,8 @@ class FakeScreener:
                     stage=stage,
                     model_used="fake-model",
                     llm_provider="openai",
+                    temperature=0.0,
+                    seed=42,
                     screened_at=datetime.now(UTC),
                 )
             )
@@ -109,9 +122,14 @@ class Harness:
         self.factory = factory
         self.screener = screener
         self.queue: deque[tuple[str, tuple]] = deque()
+        self.countdowns: list[int] = []  # countdown of each automatic-retry task scheduled
 
     def enqueue_coordinator(self, run_id: str) -> None:
         self.queue.append(("coordinator", (run_id,)))
+
+    def enqueue_auto_retry(self, args: list, countdown: int = 0) -> None:
+        self.countdowns.append(countdown)
+        self.queue.append(("auto", tuple(args)))
 
     def enqueue_chunk(self, run_id: str, article_ids: list[str]) -> None:
         self.queue.append(("chunk", (run_id, list(article_ids))))
@@ -120,6 +138,8 @@ class Harness:
         kind, args = self.queue.popleft()
         if kind == "coordinator":
             await _run_coordinator(*args)
+        elif kind == "auto":
+            await _run_auto_retry(*args)
         else:
             await _run_chunk(*args)
 
@@ -191,6 +211,9 @@ async def harness(seed_test_users):
             patch("api.screening.screen_coordinator.delay", side_effect=h.enqueue_coordinator),
             patch("tasks.screening.screen_coordinator.delay", side_effect=h.enqueue_coordinator),
             patch("tasks.screening.screen_chunk.delay", side_effect=h.enqueue_chunk),
+            patch(
+                "tasks.screening.auto_retry_failed.apply_async", side_effect=h.enqueue_auto_retry
+            ),
         ):
             yield h
 
@@ -368,9 +391,10 @@ async def test_pause_midway_then_resume_finishes_without_duplicates(harness):
     )
     run_id = resp.json()["id"]
 
-    await h.step()  # coordinator → 3 chunks queued
-    assert len(h.queue) == 3
-    await h.step()  # first chunk screens 2 articles
+    await h.step()  # coordinator → only the first chunk
+    assert len(h.queue) == 1
+    await h.step()  # first chunk screens 2 articles and chains the next
+    assert len(h.queue) == 1
 
     resp = await h.client.post(f"/projects/{project_id}/screening/runs/{run_id}/cancel")
     assert resp.json()["status"] == "paused"
@@ -405,8 +429,8 @@ async def test_resumed_fulltext_run_only_requeues_unscreened(harness):
         f"/projects/{project_id}/screening/fulltext-run", json={"chunk_size": 2}
     )
     run_id = resp.json()["id"]
-    await h.step()  # coordinator → 2 chunks
-    await h.step()  # first chunk screens 2
+    await h.step()  # coordinator → first chunk
+    await h.step()  # first chunk screens 2 and chains the next
     await h.client.post(f"/projects/{project_id}/screening/runs/{run_id}/cancel")
     await h.drain()
 
@@ -644,12 +668,12 @@ async def test_concurrent_chunks_neither_lose_progress_nor_report_overlapping_co
     writing back `loaded + n` used to make one overwrite the other (screened_count 2, not 4)."""
     h = harness
     project_id, _ = await _project_with_criteria(h)
-    await _add_articles(h, project_id, ["INC a", "INC b", "INC c", "INC d"])
+    ids = list((await _add_articles(h, project_id, ["INC a", "INC b", "INC c", "INC d"])).values())
     run_id = await _start_run(h, project_id, stage="abstract", chunk_size=2)
-    await h.step()  # the coordinator queues two chunks
-    chunks = [args for kind, args in h.queue if kind == "chunk"]
+    await h.step()  # the coordinator queues the first chunk
     h.queue.clear()
-    assert len(chunks) == 2
+    # Two chunks can still overlap (a watchdog re-dispatch, a late duplicate): run two at once.
+    chunks = [(run_id, ids[:2]), (run_id, ids[2:])]
 
     await asyncio.gather(*(_run_chunk(*args) for args in chunks))
 
@@ -879,3 +903,93 @@ async def test_results_can_be_counted_per_criteria_version_and_stage(harness):
         params={"stage": "fulltext", "decision": "include"},
     )
     assert resp.json()["total"] == 0
+
+
+# ---------------------------------------------------------------------------
+# fix/screening-reliability: one chunk at a time, one automatic second pass
+# ---------------------------------------------------------------------------
+
+
+async def test_chunks_are_chained_one_at_a_time(harness):
+    h = harness
+    project_id, _ = await _project_with_criteria(h)
+    await _add_articles(h, project_id, [f"INC {i}" for i in range(6)])
+    resp = await h.client.post(
+        f"/projects/{project_id}/screening/run", json={"stage": "abstract", "chunk_size": 2}
+    )
+    run_id = resp.json()["id"]
+
+    await h.step()  # coordinator: exactly one chunk
+    in_flight = []
+    while h.queue:
+        in_flight.append(len(h.queue))
+        await h.step()
+    assert in_flight == [1, 1, 1]  # never two chunks queued at once, one per finished chunk
+    run = await h.run(run_id)
+    assert run.status == "completed" and run.screened_count == 6
+
+
+async def test_transient_failures_get_one_automatic_pass_in_the_same_run(harness):
+    h = harness
+    project_id, _ = await _project_with_criteria(h)
+    await _add_articles(h, project_id, ["INC ok", "BUSY INC 1", "BUSY INC 2"])
+    resp = await h.client.post(f"/projects/{project_id}/screening/run", json={"stage": "abstract"})
+    run_id = resp.json()["id"]
+
+    await h.step()  # coordinator
+    await h.step()  # chunk: 1 screened, 2 hit a 503
+    run = await h.run(run_id)
+    assert run.status == "running"  # waiting for the second pass, not completed
+    assert run.auto_retry_done and run.auto_retry_pending
+    assert h.countdowns == [120]
+    assert (await h.run(run_id)).error_count == 2
+
+    runs = (await h.client.get(f"/projects/{project_id}/screening/runs")).json()
+    assert runs[0]["auto_retry_pending"] is True
+
+    await h.drain()  # the pass: tombstones deleted, same run screens them again
+    run = await h.run(run_id)
+    assert run.status == "completed" and not run.auto_retry_pending
+    assert run.screened_count == 3 and run.error_count == 0
+    assert h.countdowns == [120]  # scheduled once
+    assert await h.max_rows_per_article("abstract") == 1
+    async with h.factory() as s:
+        assert await s.scalar(select(func.count()).select_from(ScreeningRun)) == 1
+
+
+async def test_the_automatic_pass_runs_only_once(harness):
+    h = harness
+    project_id, _ = await _project_with_criteria(h)
+    await _add_articles(h, project_id, ["INC ok", "DOWN INC"])
+    resp = await h.client.post(f"/projects/{project_id}/screening/run", json={"stage": "abstract"})
+    run_id = resp.json()["id"]
+    await h.drain()
+
+    run = await h.run(run_id)
+    assert run.status == "completed"
+    assert h.countdowns == [120]  # not scheduled again after the second failure
+    assert run.error_count == 1 and run.screened_count == 2  # counters never exceed the total
+    assert run.screened_count <= run.total_articles
+
+
+async def test_permanent_errors_do_not_trigger_the_automatic_pass(harness):
+    h = harness
+    project_id, _ = await _project_with_criteria(h)
+    await _add_articles(h, project_id, ["INC ok", "ERR INC"])
+    resp = await h.client.post(f"/projects/{project_id}/screening/run", json={"stage": "abstract"})
+    run_id = resp.json()["id"]
+    await h.drain()
+
+    run = await h.run(run_id)
+    assert run.status == "completed" and run.error_count == 1
+    assert h.countdowns == [] and not run.auto_retry_done
+
+
+async def test_results_record_temperature_and_seed(harness):
+    h = harness
+    project_id, _ = await _project_with_criteria(h)
+    await _add_articles(h, project_id, ["INC ok"])
+    await h.client.post(f"/projects/{project_id}/screening/run", json={"stage": "abstract"})
+    await h.drain()
+    rows = await h.result_rows("abstract")
+    assert [(r.temperature, r.seed) for r in rows] == [(0.0, 42)]

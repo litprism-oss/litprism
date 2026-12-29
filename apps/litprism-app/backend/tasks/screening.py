@@ -91,13 +91,11 @@ async def _dispatch_unscreened(screening_run_id: str) -> None:
         await db.commit()
 
         chunk_size = run.chunk_size or 50
-        chunks = [
-            [a.id for a in unscreened[i : i + chunk_size]]
-            for i in range(0, len(unscreened), chunk_size)
-        ]
+        chunks = [[a.id for a in unscreened[:chunk_size]]]
 
-    for chunk_ids in chunks:
-        screen_chunk.delay(screening_run_id, chunk_ids)
+    # One chunk at a time per run: each finished chunk dispatches the next (_dispatch_next_chunk),
+    # so at most LLM_CONCURRENCY calls are in flight and a busy provider is not hammered.
+    screen_chunk.delay(screening_run_id, chunks[0])
 
 
 @celery_app.task(bind=True, max_retries=3, default_retry_delay=10)
@@ -148,6 +146,7 @@ async def _run_chunk(screening_run_id: str, article_ids: list[str]) -> None:
         if not remaining_ids:
             # Duplicate/late chunk: nothing to do, but the run may still need closing.
             await _maybe_complete_run(run.id, run.project_id, run.criteria_id, run.stage, db)
+            await _dispatch_next_chunk(db, run.id)
             return
 
         articles = list(
@@ -220,6 +219,8 @@ async def _run_chunk(screening_run_id: str, article_ids: list[str]) -> None:
                     "llm_provider": result.llm_provider,
                     "screened_at": now,
                     "prompt_version": PROMPT_VERSION,
+                    "temperature": result.temperature,
+                    "seed": result.seed,
                 },
             )
             decisions.append((result.article_id, result.decision, result.confidence))
@@ -278,8 +279,111 @@ async def _run_chunk(screening_run_id: str, article_ids: list[str]) -> None:
         )
         _publish_progress(run, processed_after, decisions, failures)
 
-        # Mark run completed if no articles remain unscreened.
+        # Mark run completed if no articles remain unscreened; otherwise send the next chunk.
         await _maybe_complete_run(run.id, run.project_id, run.criteria_id, run.stage, db)
+        await _dispatch_next_chunk(db, run.id)
+
+
+async def _dispatch_next_chunk(db: AsyncSession, run_id: str) -> bool:
+    """Dispatch the next unscreened chunk of a run that is still running. True if one was sent.
+
+    Called when a chunk has finished (and its progress is committed). Idempotent in effect: a
+    chunk that finds its articles already screened does nothing and chains on.
+    """
+    from db.models import ScreeningRun
+    from services.screening import get_fulltext_eligible_articles, get_unscreened_articles
+
+    db.expire_all()
+    run = await db.get(ScreeningRun, run_id)
+    if run is None or run.status != "running":
+        return False
+    if run.stage == "fulltext":
+        unscreened = await get_fulltext_eligible_articles(
+            run.project_id, db, criteria_id=run.criteria_id
+        )
+    else:
+        unscreened = await get_unscreened_articles(run.project_id, run.criteria_id, db)
+    if not unscreened:
+        return False
+    chunk_size = run.chunk_size or 50
+    screen_chunk.delay(run_id, [a.id for a in unscreened[:chunk_size]])
+    return True
+
+
+# Wait before the automatic second pass: overload spells usually pass within a couple of minutes.
+AUTO_RETRY_DELAY_SECONDS = 120
+
+
+def _is_transient_tombstone(result) -> bool:
+    from litprism.screen.llm import is_transient
+
+    return is_transient(RuntimeError(result.reasoning or ""))
+
+
+async def _schedule_auto_retry(db: AsyncSession, run_id: str) -> bool:
+    """If the run ends with transient error tombstones and has not had its automatic pass yet,
+    schedule it and return True (the run then stays `running`)."""
+    from db.models import ScreeningResult, ScreeningRun
+    from sqlalchemy import select, update
+
+    run = await db.get(ScreeningRun, run_id)
+    if run is None or run.status != "running" or run.auto_retry_done:
+        return False
+    tombstones = (
+        await db.scalars(
+            select(ScreeningResult)
+            .where(ScreeningResult.screening_run_id == run_id)
+            .where(ScreeningResult.decision == "error")
+        )
+    ).all()
+    if not any(_is_transient_tombstone(t) for t in tombstones):
+        return False
+    # Atomic: of several chunks finishing together, only one schedules the pass.
+    flipped = await db.execute(
+        update(ScreeningRun)
+        .where(ScreeningRun.id == run_id, ScreeningRun.auto_retry_done.is_(False))
+        .values(auto_retry_done=True)
+    )
+    await db.commit()
+    if flipped.rowcount != 1:
+        return True  # another chunk scheduled it
+    auto_retry_failed.apply_async(args=[run_id], countdown=AUTO_RETRY_DELAY_SECONDS)
+    return True
+
+
+@celery_app.task
+def auto_retry_failed(screening_run_id: str) -> None:
+    run_async(_run_auto_retry(screening_run_id))
+
+
+async def _run_auto_retry(screening_run_id: str) -> None:
+    """The automatic second pass, in the same run: delete the run's transient error tombstones,
+    take them off its counters and screen those articles again. No new run row."""
+    from db.engine import AsyncSessionLocal
+    from db.models import ScreeningResult, ScreeningRun
+    from sqlalchemy import select
+
+    async with AsyncSessionLocal() as db:
+        run = await db.get(ScreeningRun, screening_run_id)
+        if run is None or run.status != "running":
+            return  # cancelled or paused while waiting: leave the failures for Retry failed
+        tombstones = (
+            await db.scalars(
+                select(ScreeningResult)
+                .where(ScreeningResult.project_id == run.project_id)
+                .where(ScreeningResult.criteria_id == run.criteria_id)
+                .where(ScreeningResult.stage == run.stage)
+                .where(ScreeningResult.decision == "error")
+            )
+        ).all()
+        transient = [t for t in tombstones if _is_transient_tombstone(t)]
+        mine = sum(1 for t in transient if t.screening_run_id == run.id)
+        for t in transient:
+            await db.delete(t)
+        run.error_count = max((run.error_count or 0) - mine, 0)
+        run.screened_count = max((run.screened_count or 0) - mine, 0)
+        await db.commit()
+    screen_coordinator.delay(screening_run_id)
 
 
 async def _add_progress(db: AsyncSession, run_id: str, *, done: int, failed: int) -> int:
@@ -457,6 +561,9 @@ async def _maybe_complete_run(
     if remaining:
         return
 
+    if await _schedule_auto_retry(db, run_id):
+        return  # not finished: the automatic second pass runs first
+
     # Atomic transition: of several chunks finishing together, only one flips running → completed.
     flipped = await db.execute(
         update(ScreeningRun)
@@ -547,3 +654,5 @@ async def _write_chunk_tombstones(
 
         processed_after = await _add_progress(db, run.id, done=written, failed=written)
         _publish_progress(run, processed_after, [], [(aid, "ChunkFailed") for aid in remaining_ids])
+        await _maybe_complete_run(run.id, run.project_id, run.criteria_id, run.stage, db)
+        await _dispatch_next_chunk(db, run.id)

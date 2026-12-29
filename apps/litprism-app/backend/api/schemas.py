@@ -268,6 +268,8 @@ class ScreeningRunOut(BaseModel):
     included_count: int | None = None
     spotcheck_rate: float | None = None
     spotcheck_min: int | None = None
+    # The automatic second pass over transient failures is waiting or running.
+    auto_retry_pending: bool = False
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -390,6 +392,8 @@ class ScreeningResultOut(BaseModel):
     human_decision: str | None
     human_note: str | None
     prompt_version: str | None = None
+    temperature: float | None = None
+    seed: int | None = None
     criteria_version: int | None = None
     exclusion_reason: str | None = None
     suggested_reason: str | None = None  # model-side hint; never stored as the human's choice

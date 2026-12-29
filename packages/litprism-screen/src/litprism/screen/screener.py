@@ -18,6 +18,7 @@ from litprism.screen.llm import (
     call_budget,
     call_llm,
     default_concurrency,
+    sampling_settings,
 )
 from litprism.screen.llm import from_env as _llm_from_env
 from litprism.screen.models import ScreenableArticle, ScreeningResult
@@ -89,6 +90,7 @@ class Screener:
                 human_override=False,
             )
 
+        temperature, seed = sampling_settings(self._config)
         async with self._sem:
             try:
                 prompt = build_prompt(article, criteria, stage)
@@ -104,6 +106,8 @@ class Screener:
                     stage=stage,
                     model_used=model_used,
                     llm_provider=self._config.provider,
+                    temperature=temperature,
+                    seed=seed,
                     screened_at=datetime.now(UTC),
                 )
             except Exception as exc:

@@ -50,6 +50,8 @@ class ScreeningResult(BaseModel):
     stage: Literal["abstract", "fulltext"]
     model_used: str
     llm_provider: str
+    temperature: float | None = None  # None = provider default
+    seed: int | None = None
     screened_at: datetime
     human_override: bool = False
     human_decision: str | None = None

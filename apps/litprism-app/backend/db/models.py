@@ -298,6 +298,9 @@ class ScreeningResult(Base):
     screened_at: Mapped[str] = mapped_column(DateTime(timezone=True), nullable=False)
     overridden_at: Mapped[str | None] = mapped_column(DateTime(timezone=True), nullable=True)
     prompt_version: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Sampling settings the answer was produced with (None = provider default / not recorded).
+    temperature: Mapped[float | None] = mapped_column(Float, nullable=True)
+    seed: Mapped[int | None] = mapped_column(Integer, nullable=True)
     overridden_by: Mapped[str | None] = mapped_column(
         String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -335,9 +338,18 @@ class ScreeningRun(Base):
     review_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     spotcheck_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
     spotcheck_min: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The one automatic second pass over transient failures has been scheduled (or done).
+    auto_retry_done: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
 
     project: Mapped["Project"] = relationship(back_populates="screening_runs")
     criteria: Mapped["Criteria"] = relationship(back_populates="screening_runs")
+
+    @property
+    def auto_retry_pending(self) -> bool:
+        """The automatic second pass is waiting to start or running."""
+        return bool(self.auto_retry_done) and self.status == "running"
 
 
 class ActivityEvent(Base):
