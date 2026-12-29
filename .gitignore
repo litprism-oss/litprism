@@ -18,6 +18,7 @@ docs/*.md
 !docs/litprism-feat-sample-review.md
 !docs/litprism-fix-screening-runs.md
 !docs/litprism-fix-screening-reliability.md
+!docs/litprism-feat-screening-variants.md
 
 # Environment variables
 .env
