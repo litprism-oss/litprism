@@ -66,6 +66,7 @@ The canonical product spec is `docs/litprism-spec-v7.md` (local only).
 | fix/ui-redesign-review | — | Review findings on PR #105: full-text eligibility (include + uncertain), calibration errors, 5,000 cap, stale criteria, abstract exclude, dates, complete event | ✅ Built (PR #106) |
 | infra/server | — | Backend moves from Azure to one Linux server (Oracle Cloud Always Free A1; Hetzner fallback): Docker Compose (API, worker, Redis, Caddy), cloud-init, Deploy to server workflow, DEPLOY.md | ✅ Built (PR #107) |
 | feat/sample-review | — | One-click sample review: no file downloads; creates a review with the 150 records and criteria, a guide on its Overview, and one-click compare with the authors' decisions | ✅ Built (PR #109) |
+| fix/screening-runs | — | Duplicate screening from overlapping runs: one result per article (unique index + cleanup), one active run per stage, Retry failed reuses the run, watchdog sees scheduled retries, capped progress, review-wide tiles | ⏳ |
 ---
 
 
@@ -114,3 +115,4 @@ Read only the current session's doc; older ones describe superseded states.
 | fix/ui-redesign-review | `docs/litprism-fix-ui-redesign-review.md` | `fix/ui-redesign-review` |
 | infra/server | `docs/litprism-infra-server.md` | `infra/server` |
 | feat/sample-review | `docs/litprism-feat-sample-review.md` | `feat/sample-review` |
+| fix/screening-runs | `docs/litprism-fix-screening-runs.md` | `fix/screening-runs` |
