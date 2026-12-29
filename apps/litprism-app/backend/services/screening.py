@@ -111,6 +111,25 @@ async def get_unscreened_articles(
     return list((await db.scalars(stmt)).all())
 
 
+async def insert_result_once(db: AsyncSession, values: dict) -> bool:
+    """Insert a screening result unless one already exists for (article, criteria, stage).
+
+    Concurrent chunks and re-dispatched tasks can reach the same article; the unique index
+    decides the winner. Returns True only when this call wrote the row. Does not commit.
+    """
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+    insert = pg_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
+    stmt = (
+        insert(ScreeningResult)
+        .values(**values)
+        .on_conflict_do_nothing(index_elements=["article_id", "criteria_id", "stage"])
+    )
+    result = await db.execute(stmt)
+    return result.rowcount == 1
+
+
 async def write_tombstone(
     article_id: str,
     project_id: str,
@@ -118,26 +137,32 @@ async def write_tombstone(
     cause: str,
     db: AsyncSession,
     screening_run_id: str | None = None,
-) -> None:
+    stage: str = "abstract",
+) -> bool:
     """
     Writes a ScreeningResult tombstone for a persistently failing article.
-    decision="uncertain", confidence=0.0. Marks the article as handled
-    so it is never re-queued on resume.
+    decision="error", confidence=0.0. Marks the article as handled
+    so it is never re-queued on resume. Returns False if the article already had a result.
     """
-    tombstone = ScreeningResult(
-        id=str(uuid.uuid4()),
-        article_id=article_id,
-        project_id=project_id,
-        criteria_id=criteria_id,
-        screening_run_id=screening_run_id,
-        stage="abstract",
-        decision="error",
-        confidence=0.0,
-        reasoning=f"Screening failed: {cause}",
-        criteria_hits=[],
-        model_used="error",
-        llm_provider="error",
-        screened_at=datetime.now(UTC),
+    inserted = await insert_result_once(
+        db,
+        {
+            "id": str(uuid.uuid4()),
+            "article_id": article_id,
+            "project_id": project_id,
+            "criteria_id": criteria_id,
+            "screening_run_id": screening_run_id,
+            "stage": stage,
+            "decision": "error",
+            "confidence": 0.0,
+            "reasoning": f"Screening failed: {cause}",
+            "criteria_hits": [],
+            "model_used": "error",
+            "llm_provider": "error",
+            "human_override": False,
+            "spotcheck": False,
+            "screened_at": datetime.now(UTC),
+        },
     )
-    db.add(tombstone)
     await db.commit()
+    return inserted

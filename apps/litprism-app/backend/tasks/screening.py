@@ -121,7 +121,7 @@ async def _run_chunk(screening_run_id: str, article_ids: list[str]) -> None:
     from litprism.screen.models import ReviewType as ScreenReviewType
     from litprism.screen.prompts import PROMPT_VERSION
     from litprism.screen.screener import Screener
-    from services.screening import write_tombstone
+    from services.screening import insert_result_once, write_tombstone
     from sqlalchemy import select
 
     async with AsyncSessionLocal() as db:
@@ -172,6 +172,7 @@ async def _run_chunk(screening_run_id: str, article_ids: list[str]) -> None:
         now = datetime.now(UTC)
         decisions: list[tuple[str, str, float]] = []  # announced to the browser after the commit
         failures: list[tuple[str, str]] = []
+        written = 0  # rows this chunk really inserted (a concurrent chunk may have won some)
 
         # Write immediate uncertain results for articles with no full text.
         for article in no_fulltext:
@@ -180,44 +181,46 @@ async def _run_chunk(screening_run_id: str, article_ids: list[str]) -> None:
                 if hasattr(screener._config, "azure_deployment")
                 else screener._config.model  # type: ignore[union-attr]
             )
-            db.add(
-                ScreeningResult(
-                    id=str(uuid.uuid4()),
-                    article_id=article.id,
-                    project_id=run.project_id,
-                    criteria_id=run.criteria_id,
-                    screening_run_id=run.id,
-                    stage="fulltext",
-                    decision="uncertain",
-                    confidence=0.0,
-                    reasoning="No full text available for screening.",
-                    criteria_hits=[],
-                    model_used=model_used,
-                    llm_provider=screener._config.provider,  # type: ignore[union-attr]
-                    screened_at=now,
-                    prompt_version=PROMPT_VERSION,
-                )
+            written += await insert_result_once(
+                db,
+                {
+                    "id": str(uuid.uuid4()),
+                    "article_id": article.id,
+                    "project_id": run.project_id,
+                    "criteria_id": run.criteria_id,
+                    "screening_run_id": run.id,
+                    "stage": "fulltext",
+                    "decision": "uncertain",
+                    "confidence": 0.0,
+                    "reasoning": "No full text available for screening.",
+                    "criteria_hits": [],
+                    "model_used": model_used,
+                    "llm_provider": screener._config.provider,  # type: ignore[union-attr]
+                    "screened_at": now,
+                    "prompt_version": PROMPT_VERSION,
+                },
             )
             decisions.append((article.id, "uncertain", 0.0))
 
         for result in results:
-            db.add(
-                ScreeningResult(
-                    id=str(uuid.uuid4()),
-                    article_id=result.article_id,
-                    project_id=run.project_id,
-                    criteria_id=run.criteria_id,
-                    screening_run_id=run.id,
-                    stage=result.stage,
-                    decision=result.decision,
-                    confidence=result.confidence,
-                    reasoning=result.reasoning,
-                    criteria_hits=[h.model_dump() for h in result.criteria_hits],
-                    model_used=result.model_used,
-                    llm_provider=result.llm_provider,
-                    screened_at=now,
-                    prompt_version=PROMPT_VERSION,
-                )
+            written += await insert_result_once(
+                db,
+                {
+                    "id": str(uuid.uuid4()),
+                    "article_id": result.article_id,
+                    "project_id": run.project_id,
+                    "criteria_id": run.criteria_id,
+                    "screening_run_id": run.id,
+                    "stage": result.stage,
+                    "decision": result.decision,
+                    "confidence": result.confidence,
+                    "reasoning": result.reasoning,
+                    "criteria_hits": [h.model_dump() for h in result.criteria_hits],
+                    "model_used": result.model_used,
+                    "llm_provider": result.llm_provider,
+                    "screened_at": now,
+                    "prompt_version": PROMPT_VERSION,
+                },
             )
             decisions.append((result.article_id, result.decision, result.confidence))
 
@@ -233,39 +236,46 @@ async def _run_chunk(screening_run_id: str, article_ids: list[str]) -> None:
             else "Abstract flagged by content filter — routed to full-text review."
         )
         for error in policy_errors:
-            db.add(
-                ScreeningResult(
-                    id=str(uuid.uuid4()),
-                    article_id=error.article_id,
-                    project_id=run.project_id,
-                    criteria_id=run.criteria_id,
-                    screening_run_id=run.id,
-                    stage=run.stage,
-                    decision="uncertain",
-                    confidence=0.0,
-                    reasoning=policy_reasoning,
-                    criteria_hits=[],
-                    model_used="content-filter",
-                    llm_provider=screener._config.provider,  # type: ignore[union-attr]
-                    screened_at=now,
-                    prompt_version=PROMPT_VERSION,
-                )
+            written += await insert_result_once(
+                db,
+                {
+                    "id": str(uuid.uuid4()),
+                    "article_id": error.article_id,
+                    "project_id": run.project_id,
+                    "criteria_id": run.criteria_id,
+                    "screening_run_id": run.id,
+                    "stage": run.stage,
+                    "decision": "uncertain",
+                    "confidence": 0.0,
+                    "reasoning": policy_reasoning,
+                    "criteria_hits": [],
+                    "model_used": "content-filter",
+                    "llm_provider": screener._config.provider,  # type: ignore[union-attr]
+                    "screened_at": now,
+                    "prompt_version": PROMPT_VERSION,
+                },
             )
             decisions.append((error.article_id, "uncertain", 0.0))
 
+        failed_written = 0
         for error in real_errors:
-            await write_tombstone(
+            if await write_tombstone(
                 error.article_id,
                 run.project_id,
                 run.criteria_id,
                 _exc_str(error.cause),
                 db,
                 screening_run_id=run.id,
-            )
+                stage=run.stage,
+            ):
+                failed_written += 1
             failures.append((error.article_id, type(error.cause).__name__))
 
-        done = len(results) + len(errors) + len(no_fulltext)
-        processed_after = await _add_progress(db, run.id, done=done, failed=len(real_errors))
+        # Count only rows this chunk inserted: a concurrent chunk or an earlier pass may have
+        # screened some of these articles already.
+        processed_after = await _add_progress(
+            db, run.id, done=written + failed_written, failed=failed_written
+        )
         _publish_progress(run, processed_after, decisions, failures)
 
         # Mark run completed if no articles remain unscreened.
@@ -517,22 +527,23 @@ async def _write_chunk_tombstones(
                     select(ScreeningResult.article_id)
                     .where(ScreeningResult.article_id.in_(article_ids))
                     .where(ScreeningResult.criteria_id == run.criteria_id)
+                    .where(ScreeningResult.stage == run.stage)
                 )
             ).all()
         )
         remaining_ids = [aid for aid in article_ids if aid not in already]
 
+        written = 0
         for article_id in remaining_ids:
-            await write_tombstone(
+            written += await write_tombstone(
                 article_id,
                 run.project_id,
                 run.criteria_id,
                 cause,
                 db,
                 screening_run_id=run.id,
+                stage=run.stage,
             )
 
-        processed_after = await _add_progress(
-            db, run.id, done=len(remaining_ids), failed=len(remaining_ids)
-        )
+        processed_after = await _add_progress(db, run.id, done=written, failed=written)
         _publish_progress(run, processed_after, [], [(aid, "ChunkFailed") for aid in remaining_ids])
