@@ -605,6 +605,7 @@ class BenchmarkDatasetOut(BaseModel):
     criteria: dict
     record_count: int
     relevant_count: int
+    records_with_abstract: int = 0  # records that cost an AI call (no abstract = no call)
     latest_run: BenchmarkRunOut | None = None
 
 

@@ -55,6 +55,11 @@ async def list_benchmarks(_: CurrentUser, db: DB) -> list[BenchmarkDatasetOut]:
                 .limit(1)
             )
         ).scalar_one_or_none()
+        with_abstract = await db.scalar(
+            select(func.count())
+            .select_from(BenchmarkRecord)
+            .where(BenchmarkRecord.dataset_id == ds.id, BenchmarkRecord.abstract.is_not(None))
+        )
         out.append(
             BenchmarkDatasetOut(
                 slug=ds.slug,
@@ -64,6 +69,7 @@ async def list_benchmarks(_: CurrentUser, db: DB) -> list[BenchmarkDatasetOut]:
                 criteria=ds.criteria,
                 record_count=ds.record_count,
                 relevant_count=ds.relevant_count,
+                records_with_abstract=with_abstract or 0,
                 latest_run=BenchmarkRunOut.model_validate(latest) if latest else None,
             )
         )
