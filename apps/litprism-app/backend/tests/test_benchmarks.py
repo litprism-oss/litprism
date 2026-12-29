@@ -122,3 +122,17 @@ async def test_seed_refreshes_criteria_of_existing_datasets(db):
     await seed_datasets(db)
     await db.refresh(ds)
     assert ds.criteria["inclusion"] != ["stale"]
+
+
+def test_benchmark_screens_through_the_same_path_as_a_review():
+    """Same Screener (retry rule, concurrency, temperature and seed) so the numbers compare."""
+    import inspect
+
+    import tasks.benchmark as benchmark
+    import tasks.screening as screening
+
+    for module in (benchmark, screening):
+        source = inspect.getsource(module)
+        assert "Screener.from_env()" in source  # default config and concurrency, no overrides
+        assert "ascreen_batch(" in source
+        assert "litellm.acompletion" not in source and "call_llm" not in source
