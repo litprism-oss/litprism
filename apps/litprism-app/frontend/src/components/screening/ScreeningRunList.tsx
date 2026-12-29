@@ -6,6 +6,7 @@ import { api } from '@/lib/api'
 import { useScreeningRuns } from '@/hooks/useScreening'
 import { useCriteriaHistory } from '@/hooks/useCriteria'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
+import { runProgress } from '@/lib/progress'
 import type { ScreeningRunOut } from '@/lib/types'
 
 const STATUS_LABEL: Record<ScreeningRunOut['status'], string> = {
@@ -28,6 +29,7 @@ function RunRow({ run, version, projectId }: { run: ScreeningRunOut; version: nu
       qc.invalidateQueries({ queryKey: ['projects', projectId] })
     },
   })
+  const progress = runProgress(run.screened_count, run.total_articles)
   const when = run.completed_at ?? run.created_at
   const label = `${run.stage === 'fulltext' ? 'Full text' : 'Abstracts'} · criteria v${version}`
 
@@ -36,8 +38,8 @@ function RunRow({ run, version, projectId }: { run: ScreeningRunOut; version: nu
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium text-ink">{label}</p>
         <p className="text-xs text-text-3">
-          {STATUS_LABEL[run.status]} · {run.screened_count.toLocaleString()} of{' '}
-          {run.total_articles.toLocaleString()} ·{' '}
+          {STATUS_LABEL[run.status]} · {progress.done.toLocaleString()} of{' '}
+          {progress.total.toLocaleString()} ·{' '}
           {new Date(when).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
         </p>
       </div>

@@ -7,6 +7,7 @@ import type { ScreeningRunOut } from '@/lib/types'
 import { useCancelScreening, useStartScreening } from '@/hooks/useScreening'
 import { useScreeningResults } from '@/hooks/useScreeningResults'
 import { api } from '@/lib/api'
+import { runProgress } from '@/lib/progress'
 import { Banner } from '@/components/common/Banner'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { ProgressBar } from '@/components/common/ProgressBar'
@@ -79,19 +80,26 @@ export function ScreeningProgress({ projectId, run, events, criteriaVersion }: P
     return { counts, processed, total }
   }, [events])
 
-  const done = Math.max(live.processed ?? 0, run.screened_count)
-  const total = live.total ?? run.total_articles
-  const pct = total > 0 ? Math.round((done / total) * 100) : 0
+  const { done, total, pct } = runProgress(
+    Math.max(live.processed ?? 0, run.screened_count),
+    live.total ?? run.total_articles,
+  )
 
   // Decision counts from the saved results (accurate after a reload); live events fill the gap.
-  const include = useScreeningResults(projectId, { run_id: run.id, decision: 'include', page: 1, page_size: 1 }, { refetchInterval: active ? 5000 : false })
-  const exclude = useScreeningResults(projectId, { run_id: run.id, decision: 'exclude', page: 1, page_size: 1 }, { refetchInterval: active ? 5000 : false })
-  const uncertain = useScreeningResults(projectId, { run_id: run.id, decision: 'uncertain', page: 1, page_size: 1 }, { refetchInterval: active ? 5000 : false })
+  // The review's current numbers for this stage under the run's criteria version (distinct
+  // articles, effective decision), not what one run happened to write.
+  const scope = { criteria_id: run.criteria_id, stage: run.stage, page: 1, page_size: 1 }
+  const poll: { refetchInterval: number | false } = { refetchInterval: active ? 5000 : false }
+  const include = useScreeningResults(projectId, { ...scope, decision: 'include' }, poll)
+  const exclude = useScreeningResults(projectId, { ...scope, decision: 'exclude' }, poll)
+  const uncertain = useScreeningResults(projectId, { ...scope, decision: 'uncertain' }, poll)
+  const failed = useScreeningResults(projectId, { ...scope, decision: 'error' }, poll)
   const latest = useScreeningResults(projectId, { run_id: run.id, page: 1, page_size: 200 }, { refetchInterval: run.status === 'running' ? 5000 : false })
 
   const nInclude = include.data?.total ?? live.counts.include
   const nExclude = exclude.data?.total ?? live.counts.exclude
   const nUncertain = uncertain.data?.total ?? live.counts.uncertain
+  const nFailed = failed.data?.total ?? run.error_count
 
   const recent = (latest.data?.items ?? [])
     .filter((a) => a.screening_result && a.screening_result.decision !== 'error')
@@ -182,7 +190,7 @@ export function ScreeningProgress({ projectId, run, events, criteriaVersion }: P
         <StatCard label="Include" value={nInclude} tone="include" />
         <StatCard label="Exclude" value={nExclude} tone="exclude" />
         <StatCard label="Uncertain (kept)" value={nUncertain} tone="uncertain" />
-        <StatCard label="Failed" value={run.error_count} tone={run.error_count ? 'error' : 'default'} />
+        <StatCard label="Failed" value={nFailed} tone={nFailed ? 'error' : 'default'} />
       </div>
 
       {stuck && (

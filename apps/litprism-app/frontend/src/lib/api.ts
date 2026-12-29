@@ -289,6 +289,9 @@ export const api = {
       projectId: string,
       params?: {
         run_id?: string
+        /** The review's results under one criteria version and stage, whichever run wrote them. */
+        criteria_id?: string
+        stage?: 'abstract' | 'fulltext'
         decision?: ScreeningDecision
         spotcheck?: 'pending' | 'done'
         /** Only articles that go to full text (abstract include or uncertain). */
@@ -300,6 +303,8 @@ export const api = {
       const qs = new URLSearchParams()
       if (params?.spotcheck) qs.set('spotcheck', params.spotcheck)
       if (params?.run_id) qs.set('run_id', params.run_id)
+      if (params?.criteria_id) qs.set('criteria_id', params.criteria_id)
+      if (params?.stage) qs.set('stage', params.stage)
       if (params?.decision) qs.set('decision', params.decision)
       if (params?.fulltext_candidate) qs.set('fulltext_candidate', 'true')
       if (params?.page) qs.set('page', String(params.page))
