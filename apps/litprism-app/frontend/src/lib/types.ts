@@ -258,6 +258,7 @@ export interface ScreeningRunOut {
   included_count: number | null
   spotcheck_rate: number | null
   spotcheck_min: number | null
+  auto_retry_pending: boolean
   started_at: string | null
   completed_at: string | null
   resumed_at: string | null
@@ -387,6 +388,8 @@ export interface ScreeningResultOut {
   human_decision: string | null
   human_note: string | null
   prompt_version: string | null
+  temperature: number | null
+  seed: number | null
   criteria_version: number | null
   exclusion_reason: ExclusionReason | null
   suggested_reason: ExclusionReason | null

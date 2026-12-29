@@ -199,6 +199,11 @@ export function ScreeningProgress({ projectId, run, events, criteriaVersion }: P
           pause the run and resume it. Decisions made so far are safe.
         </Banner>
       )}
+      {run.auto_retry_pending && (
+        <Banner tone="info" title="Trying some articles again">
+          Some articles failed because the AI service was busy. Trying them again in a moment.
+        </Banner>
+      )}
       {run.error_count > 0 && !active && (
         <Banner
           tone="error"
