@@ -17,6 +17,7 @@ from litprism.screen.llm import (
     _retry_hint_seconds,
     call_budget,
     default_concurrency,
+    is_transient,
 )
 from litprism.screen.screener import Screener
 
@@ -37,7 +38,7 @@ def sleeps():
     async def fake_sleep(seconds: float) -> None:
         waits.append(seconds)
 
-    with patch.object(llm, "_sleeper", fake_sleep):
+    with patch.object(llm, "_sleeper", fake_sleep), patch.object(llm, "_jitter", lambda: 1.0):
         yield waits
 
 
@@ -84,24 +85,24 @@ async def test_a_tiny_hint_still_gets_the_normal_backoff(sleeps):
     err = _rate_limit("Please retry in 0.2s")
     with patch.object(llm.litellm, "acompletion", AsyncMock(side_effect=[err, err, _ok()])):
         await _call_with_retry({}, 60)
-    assert sleeps == [1.2, 2.0]  # max(backoff, hint + 1): 1.2 then the 2 s backoff
+    assert sleeps == [2.0, 4.0]  # max(backoff, hint + 1): the 2 s and 4 s backoffs win
 
 
 async def test_without_a_hint_it_is_plain_exponential_backoff(sleeps):
     err = _rate_limit("Too many requests")
     with patch.object(llm.litellm, "acompletion", AsyncMock(side_effect=[err, err, _ok()])):
         await _call_with_retry({}, 60)
-    assert sleeps == [1.0, 2.0]
+    assert sleeps == [2.0, 4.0]
 
 
 async def test_service_unavailable_uses_backoff_too(sleeps):
     err = litellm.ServiceUnavailableError(message="high demand", llm_provider="gemini", model="m")
     with patch.object(llm.litellm, "acompletion", AsyncMock(side_effect=[err, _ok("ok")])):
         assert await _call_with_retry({}, 60) == "ok"
-    assert sleeps == [1.0]
+    assert sleeps == [2.0]
 
 
-async def test_gives_up_after_three_attempts_and_raises(sleeps):
+async def test_gives_up_after_six_attempts_and_raises(sleeps):
     err = _rate_limit("Please retry in 10s")
     mock = AsyncMock(side_effect=err)
     with (
@@ -109,8 +110,8 @@ async def test_gives_up_after_three_attempts_and_raises(sleeps):
         pytest.raises(litellm.RateLimitError),
     ):
         await _call_with_retry({}, 60)
-    assert mock.await_count == 3
-    assert sleeps == [11.0, 11.0]
+    assert mock.await_count == 6
+    assert sleeps == [11.0, 11.0, 11.0, 16.0, 32.0]  # the hint, until the backoff overtakes it
 
 
 async def test_other_errors_are_not_retried(sleeps):
@@ -121,12 +122,79 @@ async def test_other_errors_are_not_retried(sleeps):
     assert sleeps == []
 
 
+# --- what counts as transient -------------------------------------------------------------
+
+
+def _bad_request(message: str) -> litellm.BadRequestError:
+    return litellm.BadRequestError(message=message, llm_provider="gemini", model="m")
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        _rate_limit("slow down"),
+        litellm.ServiceUnavailableError(message="x", llm_provider="gemini", model="m"),
+        litellm.InternalServerError(message="x", llm_provider="gemini", model="m"),
+        litellm.APIConnectionError(message="x", llm_provider="gemini", model="m"),
+        _bad_request('{"error": {"code": 429, "message": "quota"}}'),
+        RuntimeError("503 Service Unavailable"),
+        RuntimeError("HTTP 500 from upstream"),
+        RuntimeError("RESOURCE_EXHAUSTED: quota"),
+        RuntimeError("status UNAVAILABLE"),
+        RuntimeError("The model is Overloaded, try later"),
+    ],
+)
+def test_transient_failures(exc):
+    assert is_transient(exc)
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [ValueError("bad request"), _bad_request("invalid api key"), TimeoutError(), KeyError("x")],
+)
+def test_permanent_failures(exc):
+    assert not is_transient(exc)
+
+
+async def test_a_wrapped_429_is_retried(sleeps):
+    err = _bad_request('{"code": 429}')
+    with patch.object(llm.litellm, "acompletion", AsyncMock(side_effect=[err, _ok("ok")])):
+        assert await _call_with_retry({}, 60) == "ok"
+    assert sleeps == [2.0]
+
+
+async def test_backoff_doubles_up_to_the_last_attempt(sleeps):
+    err = _rate_limit("busy")
+    mock = AsyncMock(side_effect=err)
+    with patch.object(llm.litellm, "acompletion", mock), pytest.raises(litellm.RateLimitError):
+        await _call_with_retry({}, 60)
+    assert sleeps == [2.0, 4.0, 8.0, 16.0, 32.0]
+
+
+async def test_jitter_stays_within_25_percent(sleeps):
+    err = _rate_limit("busy")
+    with (
+        patch.object(llm, "_jitter", lambda: 1.25),
+        patch.object(llm.litellm, "acompletion", AsyncMock(side_effect=[err, _ok()])),
+    ):
+        await _call_with_retry({}, 60)
+    assert sleeps == [2.5]
+    assert 0.75 <= llm._jitter() <= 1.25
+
+
+async def test_timeouts_are_not_retried(sleeps):
+    mock = AsyncMock(side_effect=TimeoutError())
+    with patch.object(llm.litellm, "acompletion", mock), pytest.raises(TimeoutError):
+        await _call_with_retry({}, 60)
+    assert mock.await_count == 1
+
+
 # --- the outer guard must leave room for those waits ---------------------------------------
 
 
 def test_call_budget_covers_every_attempt_and_every_wait():
     budget = call_budget(GeminiConfig(api_key="k"))
-    assert budget >= 3 * 60 + 2 * llm._MAX_RATE_LIMIT_WAIT
+    assert budget >= 6 * 60 + 5 * llm._MAX_RATE_LIMIT_WAIT
     # The old guard (65 s) would have cancelled the very first rate-limit wait.
     assert budget > 65 + llm._MAX_RATE_LIMIT_WAIT
 

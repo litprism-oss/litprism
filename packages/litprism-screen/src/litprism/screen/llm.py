@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import random
 import re
 from typing import Literal
 
@@ -10,9 +11,8 @@ from pydantic import BaseModel
 from tenacity import (
     RetryCallState,
     retry,
-    retry_if_exception_type,
+    retry_if_exception,
     stop_after_attempt,
-    wait_exponential,
 )
 
 
@@ -80,21 +80,40 @@ def _build_call_kwargs(config: LLMConfig, prompt: str) -> dict:
 # asyncio.TimeoutError is intentionally not retried.
 # A timeout means the provider is hanging, not rate-limiting.
 # Retrying a hang would block this semaphore slot for up to
-# 3 × 60 s = 3 minutes. Let it surface as ScreeningError immediately.
+# 6 × 60 s = 6 minutes. Let it surface as ScreeningError immediately.
 def _get_timeout(config: LLMConfig) -> float:
     if isinstance(config, OllamaConfig):
         return config.timeout
     return 60.0
 
 
-_RETRY_ATTEMPTS = 3
+_RETRY_ATTEMPTS = 6
 # Longest we will wait between attempts for a rate limit to clear.
 _MAX_RATE_LIMIT_WAIT = 90.0
+_BACKOFF_BASE = 2.0  # waits of 2, 4, 8, 16, 32 s before jitter
+_JITTER = 0.25  # +/-25 %, so parallel calls do not retry in lockstep
 
 # Google tells us how long to wait: "Please retry in 36.5s" in the message and
 # "retryDelay": "36s" in the error details.
 _RETRY_HINT = re.compile(r'retry(?: in|Delay"?\s*:)\s*"?(\d+(?:\.\d+)?)\s*s', re.IGNORECASE)
-_backoff = wait_exponential(multiplier=1, min=1, max=60)
+
+_TRANSIENT_TYPES = (
+    litellm.RateLimitError,
+    litellm.ServiceUnavailableError,
+    litellm.InternalServerError,
+    litellm.APIConnectionError,
+)
+# litellm sometimes wraps a 429/503 in another exception type (e.g. BadRequestError),
+# so the text is checked as well.
+_TRANSIENT_TEXT = ("429", "503", "500", "resource_exhausted", "unavailable", "overloaded")
+
+
+def is_transient(exc: BaseException) -> bool:
+    """True if the failure is worth retrying: rate limit, overload, server or connection error."""
+    if isinstance(exc, _TRANSIENT_TYPES):
+        return True
+    text = str(exc).lower()
+    return any(marker in text for marker in _TRANSIENT_TEXT)
 
 
 def _retry_hint_seconds(exc: BaseException) -> float | None:
@@ -103,18 +122,23 @@ def _retry_hint_seconds(exc: BaseException) -> float | None:
     return float(match.group(1)) if match else None
 
 
+def _jitter() -> float:
+    """Multiplier in [0.75, 1.25]. A seam: tests replace it."""
+    return random.uniform(1 - _JITTER, 1 + _JITTER)
+
+
 def _wait_before_retry(retry_state: RetryCallState) -> float:
-    """Exponential backoff, or the provider's own hint (plus a second) if that is longer.
+    """Jittered exponential backoff, or the provider's own hint (plus a second) if longer.
 
     A free-tier per-minute quota needs ~30-60 s to reset; a 1-2 s backoff just burns attempts.
     """
-    backoff = _backoff(retry_state)
+    backoff = _BACKOFF_BASE**retry_state.attempt_number * _jitter()
     outcome = retry_state.outcome
     exc = outcome.exception() if outcome is not None else None
     hint = _retry_hint_seconds(exc) if exc is not None else None
-    if hint is None:
-        return backoff
-    return min(max(backoff, hint + 1.0), _MAX_RATE_LIMIT_WAIT)
+    if hint is not None:
+        backoff = max(backoff, hint + 1.0)
+    return min(backoff, _MAX_RATE_LIMIT_WAIT)
 
 
 async def _real_sleep(seconds: float) -> None:
@@ -140,7 +164,7 @@ def call_budget(config: LLMConfig) -> float:
 
 
 @retry(
-    retry=retry_if_exception_type((litellm.RateLimitError, litellm.ServiceUnavailableError)),
+    retry=retry_if_exception(is_transient),
     wait=_wait_before_retry,
     stop=stop_after_attempt(_RETRY_ATTEMPTS),
     sleep=_sleep,

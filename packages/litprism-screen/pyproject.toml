@@ -1,6 +1,6 @@
 [project]
 name = "litprism-screen"
-version = "0.1.0"
+version = "0.1.1"
 description = "LLM-powered abstract and full-text screening for systematic reviews"
 readme = "README.md"
 license = { text = "MIT" }
