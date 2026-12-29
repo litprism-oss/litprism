@@ -86,12 +86,84 @@ Respond ONLY in valid JSON with no preamble:
 """
 
 
+# Prompt version of the one-question-per-criterion strategy (litprism.screen.strategies).
+CRITERIA_PROMPT_VERSION = "2-criteria"
+
+_CRITERIA_TEMPLATE = """\
+You are screening research articles for a {review_type} systematic review.
+Answer each criterion below separately, using only the title and abstract.
+
+CRITERIA (answer every one, in this order):
+{criteria_list}
+
+ARTICLE:
+Title: {title}
+Abstract: {abstract}
+
+For each criterion return a verdict:
+  "met"     - the text clearly shows the criterion is met (inclusion) or triggered (exclusion).
+  "not_met" - the text clearly shows it is NOT met (inclusion) or NOT triggered (exclusion).
+  "unclear" - the text does not say. Silence is "unclear", never "not_met".
+For "met" and "not_met" copy the exact supporting phrase from the title or abstract.
+
+Respond ONLY in valid JSON with no preamble:
+{{
+  "confidence": 0.0-1.0,
+  "reasoning": "2-3 sentence explanation of your overall assessment",
+  "criteria": [
+    {{
+      "criterion": "exact criterion text",
+      "criterion_type": "inclusion" | "exclusion",
+      "verdict": "met" | "not_met" | "unclear",
+      "supporting_quote": "exact phrase from title or abstract, or null",
+      "quote_location": "title" | "abstract" | null
+    }}
+  ]
+}}\
+"""
+
+
+def build_criteria_prompt(article: ScreenableArticle, criteria: Criteria) -> str:
+    """Prompt for the per-criterion strategy: one verdict per criterion."""
+    lines = [f"- [inclusion] {c}" for c in criteria.inclusion]
+    lines += [f"- [exclusion] {c}" for c in criteria.exclusion]
+    return _CRITERIA_TEMPLATE.format(
+        review_type=criteria.review_type.value,
+        criteria_list="\n".join(lines),
+        title=article.title,
+        abstract=article.abstract or "(no abstract provided)",
+    )
+
+
+def _examples_block(examples: list[tuple[str, str, str]]) -> str:
+    shown = "\n\n".join(
+        f"Example {i}:\nTitle: {title}\nAbstract: {abstract}\n"
+        f"Decision by the review team: {decision}"
+        for i, (title, abstract, decision) in enumerate(examples, 1)
+    )
+    return (
+        "Here are worked examples of how the review team decided on other records. "
+        "Use them to judge how strictly the criteria are applied; still follow the rules below "
+        "and the JSON format for the article you are asked about.\n\n"
+        f"{shown}\n\n---\n\n"
+    )
+
+
 def build_prompt(
     article: ScreenableArticle,
     criteria: Criteria,
     stage: Literal["abstract", "fulltext"],
+    examples: list[tuple[str, str, str]] | None = None,
 ) -> str:
-    """Build the screening prompt for a single article."""
+    """Build the screening prompt for a single article.
+
+    examples: optional (title, abstract, decision) worked examples put before the prompt.
+    """
+    prompt = _build_base_prompt(article, criteria)
+    return _examples_block(examples) + prompt if examples else prompt
+
+
+def _build_base_prompt(article: ScreenableArticle, criteria: Criteria) -> str:
     inclusion = "\n".join(f"- {c}" for c in criteria.inclusion)
     exclusion = "\n".join(f"- {c}" for c in criteria.exclusion) if criteria.exclusion else "None"
     abstract = article.abstract or "(no abstract provided)"

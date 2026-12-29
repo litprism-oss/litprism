@@ -23,6 +23,7 @@ from litprism.screen.llm import (
 from litprism.screen.llm import from_env as _llm_from_env
 from litprism.screen.models import ScreenableArticle, ScreeningResult
 from litprism.screen.prompts import build_prompt
+from pydantic import BaseModel
 
 # A reply that isn't parseable JSON is retried this many times in total.
 _MAX_ATTEMPTS = 2
@@ -32,6 +33,7 @@ class Screener:
     def __init__(self, llm_config: LLMConfig, concurrency: int = 10) -> None:
         self._config = llm_config
         self._sem = asyncio.Semaphore(concurrency)
+        self.calls = 0  # LLM calls made, retries for broken JSON included
 
     @classmethod
     def from_env(cls, concurrency: int | None = None) -> "Screener":
@@ -43,20 +45,24 @@ class Screener:
         config = _llm_from_env()
         return cls(config, concurrency or default_concurrency(config))
 
-    async def _ask(self, prompt: str) -> _LLMResponse:
+    async def _ask(
+        self, prompt: str, seed: int | None = None, model: type[BaseModel] = _LLMResponse
+    ):
         """Call the LLM and parse its JSON reply.
 
         Models occasionally return syntactically broken JSON. The next generation almost
         always parses, so retry once instead of recording a permanent error. Transport
         failures are not retried here (see llm._call_with_retry).
         """
+        extra = {} if seed is None else {"seed": seed}
         for attempt in range(1, _MAX_ATTEMPTS + 1):
+            self.calls += 1
             raw = await asyncio.wait_for(
-                call_llm(self._config, prompt),
+                call_llm(self._config, prompt, **extra),
                 timeout=call_budget(self._config),  # outer guard over retries and rate-limit waits
             )
             try:
-                return _LLMResponse.model_validate_json(_extract_json(raw))
+                return model.model_validate_json(_extract_json(raw))
             except ValueError:  # includes pydantic.ValidationError
                 if attempt == _MAX_ATTEMPTS:
                     raise
@@ -67,8 +73,14 @@ class Screener:
         article: ScreenableArticle,
         criteria: Criteria,
         stage: Literal["abstract", "fulltext"],
+        *,
+        seed: int | None = None,
+        examples: list[tuple[str, str, str]] | None = None,
     ) -> ScreeningResult:
-        """Screen a single article; raises ScreeningError on persistent failure."""
+        """Screen a single article; raises ScreeningError on persistent failure.
+
+        seed overrides the default for this article; examples are few-shot worked examples.
+        """
         # AzureOpenAIConfig has no .model field — the deployment name is the identifier.
         model_used = (
             self._config.azure_deployment
@@ -90,11 +102,11 @@ class Screener:
                 human_override=False,
             )
 
-        temperature, seed = sampling_settings(self._config)
+        temperature, default_seed = sampling_settings(self._config)
         async with self._sem:
             try:
-                prompt = build_prompt(article, criteria, stage)
-                llm_response = await self._ask(prompt)
+                prompt = build_prompt(article, criteria, stage, examples)
+                llm_response = await self._ask(prompt, seed)
                 hits = validate_and_build(llm_response, article.title, article.abstract)
                 decision = derive_decision(hits)
                 return ScreeningResult(
@@ -107,7 +119,7 @@ class Screener:
                     model_used=model_used,
                     llm_provider=self._config.provider,
                     temperature=temperature,
-                    seed=seed,
+                    seed=default_seed if seed is None else seed,
                     screened_at=datetime.now(UTC),
                 )
             except Exception as exc:

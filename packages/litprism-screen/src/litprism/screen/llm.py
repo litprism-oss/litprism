@@ -4,6 +4,8 @@ import asyncio
 import os
 import random
 import re
+from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Literal
 
 import litellm
@@ -48,6 +50,43 @@ LLMConfig = OpenAIConfig | AzureOpenAIConfig | GeminiConfig | OllamaConfig
 
 SEED = 42
 
+
+@dataclass
+class Usage:
+    """Token counts reported by the provider, summed over the calls of one run."""
+
+    input_tokens: int = 0
+    output_tokens: int = 0
+    reported: bool = False  # False when the provider never said (counts stay None upstream)
+
+
+# Set by a caller that wants token totals (benchmark runs). The object is shared by every
+# call made in that context, including concurrent ones.
+usage_sink: ContextVar[Usage | None] = ContextVar("usage_sink", default=None)
+
+
+def _record_usage(response: object) -> None:
+    sink = usage_sink.get()
+    usage = getattr(response, "usage", None)
+    if sink is None or usage is None:
+        return
+    prompt = getattr(usage, "prompt_tokens", None)
+    completion = getattr(usage, "completion_tokens", None)
+    if isinstance(prompt, int) and isinstance(completion, int):
+        sink.input_tokens += prompt
+        sink.output_tokens += completion
+        sink.reported = True
+
+
+def with_model(config: "LLMConfig", model: str | None) -> "LLMConfig":
+    """The same provider settings with another model (Azure: another deployment)."""
+    if not model:
+        return config
+    if isinstance(config, AzureOpenAIConfig):
+        return config.model_copy(update={"azure_deployment": model})
+    return config.model_copy(update={"model": model})
+
+
 _GEMINI_VERSION = re.compile(r"gemini-(\d+)")
 
 
@@ -64,13 +103,13 @@ def sampling_settings(config: LLMConfig) -> tuple[float | None, int]:
     return 0.0, SEED
 
 
-def _build_call_kwargs(config: LLMConfig, prompt: str) -> dict:
+def _build_call_kwargs(config: LLMConfig, prompt: str, seed: int | None = None) -> dict:
     """Translate a config + prompt into kwargs for litellm.acompletion."""
     kwargs = _provider_kwargs(config, prompt)
-    temperature, seed = sampling_settings(config)
+    temperature, default_seed = sampling_settings(config)
     if temperature is not None:
         kwargs["temperature"] = temperature
-    kwargs["seed"] = seed
+    kwargs["seed"] = default_seed if seed is None else seed
     return kwargs
 
 
@@ -199,15 +238,19 @@ def call_budget(config: LLMConfig) -> float:
 )
 async def _call_with_retry(kwargs: dict, timeout: float) -> str:
     response = await asyncio.wait_for(litellm.acompletion(**kwargs), timeout=timeout)
+    _record_usage(response)
     content = response.choices[0].message.content
     if content is None:
         raise ValueError("LLM returned an empty response")
     return content
 
 
-async def call_llm(config: LLMConfig, prompt: str) -> str:
-    """Call the configured LLM and return the raw JSON response string."""
-    return await _call_with_retry(_build_call_kwargs(config, prompt), _get_timeout(config))
+async def call_llm(config: LLMConfig, prompt: str, seed: int | None = None) -> str:
+    """Call the configured LLM and return the raw JSON response string.
+
+    seed overrides the default for this call (a second pass with another seed).
+    """
+    return await _call_with_retry(_build_call_kwargs(config, prompt, seed), _get_timeout(config))
 
 
 # Free Gemini keys allow only a few requests a minute; a lower default avoids 429s.
