@@ -61,6 +61,7 @@ async def _run(run_id: str) -> None:
                 prior_seconds = run.partial.get("seconds", 0.0)
                 run.partial = None
             run.status, run.total, run.processed = "running", len(records), start
+            run.progress_at = last_progress = datetime.now(UTC)
             run.paused_reason, run.resume_at = None, None
             await db.commit()
 
@@ -88,6 +89,9 @@ async def _run(run_id: str) -> None:
                     error_count += len(out.errors)
                     held_out |= out.excluded_ids
                     run.processed = min(i + CHUNK, len(records))
+                    now = datetime.now(UTC)
+                    if (now - last_progress).total_seconds() >= PROGRESS_WRITE_EVERY:
+                        run.progress_at = last_progress = now
                     await db.commit()
                     await db.refresh(run)
                     if run.status != "running":  # expired, failed or cancelled meanwhile: stop
@@ -117,6 +121,9 @@ async def _run(run_id: str) -> None:
         run.completed_at = datetime.now(UTC)
         await db.commit()
         await _notify_done(db, run, ds)
+
+
+PROGRESS_WRITE_EVERY = 10  # seconds between `progress_at` writes
 
 
 async def _pause(db, run, ds, quota, progress, totals) -> None:

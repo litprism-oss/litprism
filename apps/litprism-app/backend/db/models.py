@@ -539,6 +539,8 @@ class BenchmarkRun(Base):
     paused_reason: Mapped[str | None] = mapped_column(String, nullable=True)
     resume_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     partial: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Last time `processed` moved; a live run is stale only after 30 min without progress.
+    progress_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Notification(Base):

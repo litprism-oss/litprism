@@ -43,6 +43,7 @@ async def resume_due_runs() -> int:
             resume_screening(run)
         for brun in benchmarks:
             brun.status, brun.paused_reason, brun.resume_at = "pending", None, None
+            brun.progress_at = datetime.now(UTC)
         await db.commit()
         ids = [r.id for r in screening], [b.id for b in benchmarks]
     from tasks.benchmark import run_benchmark

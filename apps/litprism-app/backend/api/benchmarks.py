@@ -23,7 +23,7 @@ from api.schemas import (
 router = APIRouter(prefix="/benchmarks", tags=["benchmarks"])
 DB = Annotated[AsyncSession, Depends(get_db)]
 
-# A run that has not finished by now lost its worker; show it as failed instead of "running".
+# A live run with no progress for this long lost its worker; show it as failed instead of "running".
 _STALE_AFTER = timedelta(minutes=30)
 _BATCH_STALE_AFTER = timedelta(hours=26)
 
@@ -36,7 +36,8 @@ async def _expire_stale(db: AsyncSession) -> None:
             select(BenchmarkRun).where(
                 BenchmarkRun.status.in_(("pending", "running")),
                 or_(
-                    (BenchmarkRun.mode != "batch") & (BenchmarkRun.created_at < cutoff),
+                    (BenchmarkRun.mode != "batch")
+                    & (func.coalesce(BenchmarkRun.progress_at, BenchmarkRun.created_at) < cutoff),
                     (BenchmarkRun.mode == "batch") & (BenchmarkRun.created_at < batch_cutoff),
                 ),
             )
@@ -242,6 +243,7 @@ async def resume_run(run_id: str, _: Member, db: DB) -> BenchmarkRunOut:
             status_code=409, detail=f"Cannot resume a run with status '{run.status}'"
         )
     run.status, run.paused_reason, run.resume_at = "pending", None, None
+    run.progress_at = datetime.now(UTC)  # queued again: the no-progress clock restarts
     await db.commit()
     await db.refresh(run)
     run_benchmark.delay(run.id)

@@ -361,3 +361,90 @@ async def test_compare_separates_escalation_models_and_reports_share(client, db)
     assert esc["s2"]["escalated_share"] == round(20 / with_abstract, 4)
     base = next(r for r in rows if r["strategy"] == "baseline")
     assert base["escalated"] is None and base["escalated_share"] is None
+
+
+async def _make_run(db, **kw):
+    await seed_datasets(db)
+    ds = (await db.execute(select(BenchmarkDataset).limit(1))).scalar_one()
+    run = BenchmarkRun(dataset_id=ds.id, total=110, **kw)
+    db.add(run)
+    await db.commit()
+    return run
+
+
+async def test_slow_run_with_recent_progress_is_not_expired(db):
+    from datetime import timedelta
+
+    from api.benchmarks import _expire_stale
+
+    now = datetime.now(UTC)
+    slow = await _make_run(
+        db,
+        status="running",
+        created_at=now - timedelta(minutes=45),
+        progress_at=now - timedelta(minutes=2),
+    )
+    stuck = await _make_run(
+        db,
+        status="running",
+        created_at=now - timedelta(minutes=45),
+        progress_at=now - timedelta(minutes=31),
+    )
+    never = await _make_run(db, status="pending", created_at=now - timedelta(minutes=31))
+    batch = await _make_run(db, status="running", mode="batch", created_at=now - timedelta(hours=5))
+    paused = await _make_run(db, status="paused", created_at=now - timedelta(hours=5))
+    await _expire_stale(db)
+    for r in (slow, stuck, never, batch, paused):
+        await db.refresh(r)
+    assert slow.status == "running"
+    assert (stuck.status, stuck.error) == ("failed", "Timed out")
+    assert never.status == "failed"
+    assert batch.status == "running" and paused.status == "paused"
+
+
+async def test_task_writes_progress_at_throttled_and_stops_when_failed(db):
+    run = await _make_run(db, status="pending")
+
+    async def fake_batch(articles, criteria, stage):
+        return [], []
+
+    screener = MagicMock()
+    screener.calls = 0
+    screener.ascreen_batch = fake_batch
+    from tasks import benchmark as task
+
+    with (
+        patch("litprism.screen.screener.Screener.from_env", return_value=screener),
+        patch("db.engine.AsyncSessionLocal", return_value=_Ctx(db)),
+    ):
+        await task._run(run.id)
+        await db.refresh(run)
+        started = run.progress_at
+        assert started is not None  # written when the run starts
+        # Chunks finish within 10 s, so the throttle keeps the first value.
+        assert run.status != "pending"
+
+        # Throttle off: every chunk moves progress_at.
+        run.status, run.progress_at = "pending", None
+        await db.commit()
+        with patch.object(task, "PROGRESS_WRITE_EVERY", -1):
+            await task._run(run.id)
+        await db.refresh(run)
+        assert run.progress_at is not None and run.progress_at >= started
+
+    # A run marked failed meanwhile makes the task stop without overwriting it.
+    run.status, run.error, run.processed = "pending", None, 0
+
+    async def mark_failed(articles, criteria, stage):
+        run.status, run.error = "failed", "Timed out"
+        await db.commit()
+        return [], []
+
+    screener.ascreen_batch = mark_failed
+    with (
+        patch("litprism.screen.screener.Screener.from_env", return_value=screener),
+        patch("db.engine.AsyncSessionLocal", return_value=_Ctx(db)),
+    ):
+        await task._run(run.id)
+    await db.refresh(run)
+    assert run.status == "failed" and run.error == "Timed out"
