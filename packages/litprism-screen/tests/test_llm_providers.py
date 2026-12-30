@@ -51,7 +51,8 @@ def test_gemini_call_kwargs_use_litellm_gemini_route_and_json_mode():
         "messages": [{"role": "user", "content": "hello"}],
         "api_key": "k",
         "response_format": {"type": "json_object"},
-        "seed": 42,  # Gemini 3.x: no temperature, the default 1.0 is recommended
+        # Gemini 3.x: no temperature (the default 1.0 is recommended) and no seed (litellm
+        # rejects seed for Gemini before sending, which failed every call)
     }
 
 
@@ -133,15 +134,36 @@ def test_openai_azure_and_ollama_get_temperature_zero_and_seed():
         assert kwargs["seed"] == 42
 
 
-def test_gemini_3_keeps_default_temperature_but_sends_the_seed():
+def test_gemini_3_keeps_default_temperature_and_gets_no_seed():
     for model in ("gemini-3.5-flash-lite", "gemini-3-pro", "gemini-3.1-flash"):
         kwargs = _kw(GeminiConfig(api_key="k", model=model))
         assert "temperature" not in kwargs
-        assert kwargs["seed"] == 42
+        assert "seed" not in kwargs
 
 
-def test_older_gemini_gets_temperature_zero_and_seed():
+def test_older_gemini_gets_temperature_zero_and_no_seed():
     for model in ("gemini-1.5-flash", "gemini-2.0-flash", "gemini-2.5-pro"):
         kwargs = _kw(GeminiConfig(api_key="k", model=model))
         assert kwargs["temperature"] == 0.0
-        assert kwargs["seed"] == 42
+        assert "seed" not in kwargs
+
+
+def test_every_sent_param_is_one_litellm_accepts_for_the_provider():
+    """Guards against litellm's UnsupportedParamsError, which fails a call before it's sent."""
+    import litellm
+    from litprism.screen.llm import AzureOpenAIConfig, OllamaConfig
+
+    cases = [
+        (GeminiConfig(api_key="k", model="gemini-3.5-flash-lite"), "gemini"),
+        (GeminiConfig(api_key="k", model="gemini-2.5-pro"), "gemini"),
+        (OpenAIConfig(api_key="k", model="gpt-4o-mini"), "openai"),
+        (AzureOpenAIConfig(api_key="k", azure_endpoint="https://x", azure_deployment="d"), "azure"),
+        (OllamaConfig(), "ollama"),
+    ]
+    for config, provider in cases:
+        kwargs = _kw(config)
+        model = kwargs["model"].split("/", 1)[-1]
+        supported = litellm.get_supported_openai_params(model=model, custom_llm_provider=provider)
+        for param in ("temperature", "seed"):
+            if param in kwargs:
+                assert param in supported, (provider, param)

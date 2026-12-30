@@ -90,26 +90,39 @@ def with_model(config: "LLMConfig", model: str | None) -> "LLMConfig":
 _GEMINI_VERSION = re.compile(r"gemini-(\d+)")
 
 
-def sampling_settings(config: LLMConfig) -> tuple[float | None, int]:
-    """(temperature, seed) sent with every call; temperature None = provider default.
+def sampling_settings(config: LLMConfig) -> tuple[float | None, int | None]:
+    """(temperature, seed) sent with every call; None = not sent (provider default).
 
     Gemini 3.x keeps its default of 1.0: Google's Gemini 3 guide recommends it and warns that
     lower values can cause looping and degraded output. Everything else gets temperature 0.
+    Gemini gets no seed: litellm rejects it for Gemini (UnsupportedParamsError) before the
+    request is sent, which failed every call.
     """
     if isinstance(config, GeminiConfig):
         match = _GEMINI_VERSION.search(config.model)
         if match and int(match.group(1)) >= 3:
-            return None, SEED
+            return None, None
+        return 0.0, None
     return 0.0, SEED
+
+
+def effective_seed(config: LLMConfig, seed: int | None = None) -> int | None:
+    """The seed actually sent: the override, else the default; None where seeds aren't sent."""
+    default = sampling_settings(config)[1]
+    if default is None:
+        return None
+    return default if seed is None else seed
 
 
 def _build_call_kwargs(config: LLMConfig, prompt: str, seed: int | None = None) -> dict:
     """Translate a config + prompt into kwargs for litellm.acompletion."""
     kwargs = _provider_kwargs(config, prompt)
-    temperature, default_seed = sampling_settings(config)
+    temperature = sampling_settings(config)[0]
     if temperature is not None:
         kwargs["temperature"] = temperature
-    kwargs["seed"] = default_seed if seed is None else seed
+    sent_seed = effective_seed(config, seed)
+    if sent_seed is not None:
+        kwargs["seed"] = sent_seed
     return kwargs
 
 

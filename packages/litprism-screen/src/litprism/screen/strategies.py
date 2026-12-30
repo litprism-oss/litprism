@@ -16,7 +16,7 @@ from typing import Literal, Protocol
 
 from litprism.screen.criteria import Criteria
 from litprism.screen.exceptions import ScreeningError
-from litprism.screen.llm import SEED, AzureOpenAIConfig, sampling_settings
+from litprism.screen.llm import SEED, AzureOpenAIConfig, effective_seed, sampling_settings
 from litprism.screen.models import (
     CriteriaAssessment,
     CriteriaHit,
@@ -207,7 +207,7 @@ class PerCriterion:
     async def screen(self, articles, criteria, *, config):
         s = config.screener
         model = _model_used(s)
-        temperature, default_seed = sampling_settings(s._config)  # noqa: SLF001
+        temperature = sampling_settings(s._config)[0]  # noqa: SLF001
 
         async def one(article):
             if article.abstract is None:
@@ -230,7 +230,7 @@ class PerCriterion:
                         model_used=model,
                         llm_provider=s._config.provider,  # noqa: SLF001
                         temperature=temperature,
-                        seed=config.seed if config.seed is not None else default_seed,
+                        seed=effective_seed(s._config, config.seed),  # noqa: SLF001
                         screened_at=datetime.now(UTC),
                     )
                 except Exception as exc:
