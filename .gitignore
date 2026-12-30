@@ -19,6 +19,9 @@ docs/*.md
 !docs/litprism-fix-screening-runs.md
 !docs/litprism-fix-screening-reliability.md
 !docs/litprism-feat-screening-variants.md
+!docs/litprism-feat-screening-escalation.md
+!docs/litprism-feat-notifications.md
+!docs/litprism-feat-batch-screening.md
 
 # Environment variables
 .env

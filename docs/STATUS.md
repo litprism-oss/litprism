@@ -69,6 +69,9 @@ The canonical product spec is `docs/litprism-spec-v7.md` (local only).
 | fix/screening-runs | — | Duplicate screening from overlapping runs: one result per article (unique index + cleanup), one active run per stage, Retry failed reuses the run, watchdog sees scheduled retries, capped progress, review-wide tiles | ✅ Built (PR #110) |
 | fix/screening-reliability | — | Retry every transient LLM failure (6 tries, jitter), one chunk at a time per run, one automatic second pass in the same run, seed/temperature for repeatable answers (Gemini 3 keeps 1.0), benchmark on the same path | ✅ Built (PR #111) |
 | feat/screening-variants | — | Compare screening strategies on the benchmarks (baseline, two-pass, per-criterion, few-shot; any model): strategy runs, compare table, workflow report; reviews unchanged | ✅ Built (PR #112) |
+| feat/screening-escalation | — | Benchmark strategies that send unsure records (uncertain, low-confidence excludes, two-pass disagreements) to a stronger model; compare table column | ⏳ |
+| feat/notifications | — | In-app bell and email (Resend) when screening, full text or benchmark tasks finish; notification settings; live status kept | ⏳ |
+| feat/batch-screening | — | Batch mode with Gemini Batch API (cheaper, within 24 h): submit, 5-min poller, live second pass for failures, status card, cancel, notify on done | ⏳ |
 ---
 
 
@@ -120,3 +123,6 @@ Read only the current session's doc; older ones describe superseded states.
 | fix/screening-runs | `docs/litprism-fix-screening-runs.md` | `fix/screening-runs` |
 | fix/screening-reliability | `docs/litprism-fix-screening-reliability.md` | `fix/screening-reliability` |
 | feat/screening-variants | `docs/litprism-feat-screening-variants.md` | `feat/screening-variants` |
+| feat/screening-escalation | `docs/litprism-feat-screening-escalation.md` | `feat/screening-escalation` |
+| feat/notifications | `docs/litprism-feat-notifications.md` | `feat/notifications` |
+| feat/batch-screening | `docs/litprism-feat-batch-screening.md` | `feat/batch-screening` |
