@@ -349,8 +349,30 @@ class ScreeningRun(Base):
         Boolean, nullable=False, default=False, server_default=false()
     )
 
+    # "live" screens now; "batch" sends the records to Google's Batch API and stores the
+    # answers when they come back. batch_jobs: [{name, state, request_count, keys, stored}].
+    mode: Mapped[str] = mapped_column(String, nullable=False, default="live", server_default="live")
+    batch_jobs: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    batch_submitted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    batch_checked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    batch_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     project: Mapped["Project"] = relationship(back_populates="screening_runs")
     criteria: Mapped["Criteria"] = relationship(back_populates="screening_runs")
+
+    @property
+    def batch_waiting(self) -> bool:
+        """A batch run still waiting on Google: not yet submitted, or a job not final."""
+        if self.mode != "batch" or self.status not in ("pending", "running"):
+            return False
+        jobs = self.batch_jobs or []
+        if not jobs:
+            return self.batch_submitted_at is None  # nothing sent yet (or nothing to send)
+        return any(j.get("state") in ("pending", "running") for j in jobs)
 
     @property
     def auto_retry_pending(self) -> bool:
@@ -500,6 +522,15 @@ class BenchmarkRun(Base):
     # Escalation strategies: the stronger model, and how many records were sent to it.
     escalation_model: Mapped[str | None] = mapped_column(String, nullable=True)
     escalated: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # "live" or "batch" (Google's Batch API); batch_jobs as on screening_runs.
+    mode: Mapped[str] = mapped_column(String, nullable=False, default="live", server_default="live")
+    batch_jobs: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    batch_submitted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    batch_checked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class Notification(Base):

@@ -63,6 +63,8 @@ async def _dispatch_unscreened(screening_run_id: str) -> None:
         run = await db.get(ScreeningRun, screening_run_id)
         if not run or run.status in ("completed", "cancelled", "paused"):
             return
+        if run.batch_waiting:
+            return  # still with Google; the poller continues the run when the jobs are final
 
         if run.stage == "fulltext":
             from services.screening import get_fulltext_eligible_articles
@@ -545,7 +547,7 @@ async def _notify_finished(db: AsyncSession, run_id: str) -> None:
             kind = notifications.SCREENING_FAILED
             title = f"Screening stopped: {errors} records need a retry"
         else:
-            kind = notifications.SCREENING_DONE
+            kind = notifications.BATCH_DONE if run.mode == "batch" else notifications.SCREENING_DONE
             title = f"{stage} screening finished: {name}"
         parts = [
             f"{counts.get(d, 0)} {label}"

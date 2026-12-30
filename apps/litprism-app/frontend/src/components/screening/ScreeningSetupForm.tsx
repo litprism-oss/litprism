@@ -7,6 +7,8 @@ import { useCriteria, useStaleCount } from '@/hooks/useCriteria'
 import { useArticles } from '@/hooks/useArticles'
 import { useStartScreening } from '@/hooks/useScreening'
 import { useProject } from '@/hooks/useProjects'
+import { useMe } from '@/hooks/useMe'
+import { RunModeChoice } from './RunModeChoice'
 import { SPOTCHECK_OPTIONS, recommendedSpotcheck } from '@/lib/spotcheck'
 import { api } from '@/lib/api'
 import { Banner } from '@/components/common/Banner'
@@ -14,7 +16,7 @@ import { Skeleton } from '@/components/common/Skeleton'
 import { Button } from '@/components/ui/button'
 import { DecisionBadge } from './DecisionBadge'
 import { CriteriaHitRow } from './CriteriaHitRow'
-import type { CriteriaHitOut, ScreeningPreviewResult } from '@/lib/types'
+import type { CriteriaHitOut, RunMode, ScreeningPreviewResult } from '@/lib/types'
 
 const asHit = (h: ScreeningPreviewResult['criteria_hits'][number]): CriteriaHitOut => ({
   ...h,
@@ -56,6 +58,10 @@ export function ScreeningSetupForm({ projectId }: { projectId: string }) {
   const { data: project } = useProject(projectId)
   const recommended = recommendedSpotcheck(project?.review_type)
   const [chosen, setChosen] = useState<string | null>(null)
+  const { data: me } = useMe()
+  const batchSupported = me?.batch_supported ?? false
+  const [mode, setMode] = useState<RunMode>('live')
+  const runMode: RunMode = batchSupported ? mode : 'live'
   const spot = SPOTCHECK_OPTIONS.find((o) => o.key === (chosen ?? recommended)) ?? SPOTCHECK_OPTIONS[0]
 
   const previewMutation = useMutation({
@@ -154,6 +160,8 @@ export function ScreeningSetupForm({ projectId }: { projectId: string }) {
           </select>
         </div>
 
+        <RunModeChoice value={mode} onChange={setMode} supported={batchSupported} />
+
         <div className="mt-5 border-t border-line pt-4">
           <h3 className="font-semibold text-ink">Not sure the criteria work yet?</h3>
           <p className="mt-1 text-[13px] text-text-2">
@@ -194,8 +202,9 @@ export function ScreeningSetupForm({ projectId }: { projectId: string }) {
           </li>
           <li className="flex gap-2">
             <Clock className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            About {minutes} {minutes === 1 ? 'minute' : 'minutes'}. You can leave this page; it keeps
-            going.
+            {runMode === 'batch'
+              ? 'Usually a few hours, at most 24 hours. You can leave; we will notify you when it is done.'
+              : `About ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}. You can leave this page; it keeps going.`}
           </li>
           <li className="flex gap-2">
             <FileText className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
@@ -211,9 +220,13 @@ export function ScreeningSetupForm({ projectId }: { projectId: string }) {
         <Button
           className="mt-4 min-h-11 w-full"
           disabled={startScreening.isPending || toScreen === 0}
-          onClick={() => startScreening.mutate({ spotcheck_rate: spot.rate, spotcheck_min: spot.min })}
+          onClick={() =>
+            startScreening.mutate({ spotcheck_rate: spot.rate, spotcheck_min: spot.min, mode: runMode })
+          }
         >
-          {startScreening.isPending ? 'Starting…' : `Start screening ${toScreen.toLocaleString()}`}
+          {startScreening.isPending
+            ? 'Starting…'
+            : `${runMode === 'batch' ? 'Start batch of' : 'Start screening'} ${toScreen.toLocaleString()}`}
         </Button>
         {toScreen === 0 && (
           <p className="mt-2 text-[13px] text-text-2">Every article already has a decision.</p>

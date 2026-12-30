@@ -7,8 +7,9 @@ from db.models import BenchmarkDataset, BenchmarkRecord, BenchmarkRun
 from dependencies import CurrentUser, Member
 from fastapi import APIRouter, Depends, HTTPException, status
 from litprism.screen.strategies import ESCALATION_STRATEGIES, get_strategy
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from tasks.batch import submit_batch_benchmark
 from tasks.benchmark import run_benchmark
 
 from api.schemas import (
@@ -23,15 +24,20 @@ DB = Annotated[AsyncSession, Depends(get_db)]
 
 # A run that has not finished by now lost its worker; show it as failed instead of "running".
 _STALE_AFTER = timedelta(minutes=30)
+_BATCH_STALE_AFTER = timedelta(hours=26)
 
 
 async def _expire_stale(db: AsyncSession) -> None:
     cutoff = datetime.now(UTC) - _STALE_AFTER
+    batch_cutoff = datetime.now(UTC) - _BATCH_STALE_AFTER  # Google answers within 24 hours
     stale = (
         await db.execute(
             select(BenchmarkRun).where(
                 BenchmarkRun.status.in_(("pending", "running")),
-                BenchmarkRun.created_at < cutoff,
+                or_(
+                    (BenchmarkRun.mode != "batch") & (BenchmarkRun.created_at < cutoff),
+                    (BenchmarkRun.mode == "batch") & (BenchmarkRun.created_at < batch_cutoff),
+                ),
             )
         )
     ).scalars()
@@ -144,6 +150,15 @@ async def start_benchmark(
     tier rate-limits quickly."""
     body = body or BenchmarkRunIn()
     strategy = get_strategy(body.strategy)
+    if body.mode == "batch":
+        if settings.llm_provider != "gemini":
+            raise HTTPException(status_code=422, detail="Batch needs a Gemini model.")
+        if body.strategy in ESCALATION_STRATEGIES:
+            raise HTTPException(
+                status_code=422,
+                detail="Strategies that ask a stronger model about unsure records run now, "
+                "not as a batch.",
+            )
     model = (body.model or "").strip() or None
     escalation_model = None
     if body.strategy in ESCALATION_STRATEGIES:
@@ -187,11 +202,15 @@ async def start_benchmark(
         strategy=body.strategy,
         model=model,
         escalation_model=escalation_model,
+        mode=body.mode,
     )
     db.add(run)
     await db.commit()
     await db.refresh(run)
-    run_benchmark.delay(run.id)
+    if body.mode == "batch":
+        submit_batch_benchmark.delay(run.id)
+    else:
+        run_benchmark.delay(run.id)
     out = BenchmarkRunOut.model_validate(run)
     out.estimated_calls = (with_abstract or 0) * strategy.calls_per_record
     if escalation_model:

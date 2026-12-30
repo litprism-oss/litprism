@@ -2,6 +2,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
+from config import settings
 from db.engine import get_db
 from db.models import Article, Project, ScreeningResult, ScreeningRun
 from db.models import Criteria as DBCriteria
@@ -23,6 +24,7 @@ from services.label_check import (
 from services.screening import fulltext_candidates_stmt, get_fulltext_eligible_articles
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from tasks.batch import cancel_batch_run, submit_batch_run
 from tasks.screening import screen_coordinator
 
 from api.schemas import (
@@ -138,6 +140,7 @@ def _stage_label(stage: str) -> str:
     return "full-text" if stage == "fulltext" else "title and abstract"
 
 
+BATCH_NEEDS_GEMINI = "Batch needs a Gemini model."
 ACTIVE_RUN_MESSAGE = "Screening is still running. Wait for it to finish, or pause it."
 
 
@@ -191,6 +194,14 @@ async def create_or_resume_screening_run(
             detail="No active criteria found — create criteria before screening",
         )
 
+    if body.mode == "batch":
+        if settings.llm_provider != "gemini":
+            raise HTTPException(status_code=422, detail=BATCH_NEEDS_GEMINI)
+        if body.stage != "abstract":
+            raise HTTPException(
+                status_code=422, detail="Batch is for title and abstract screening only."
+            )
+
     await _reject_if_run_active(db, project_id, body.stage)
 
     # Find an existing incomplete run for this criteria version + stage.
@@ -241,6 +252,7 @@ async def create_or_resume_screening_run(
         chunk_size=body.chunk_size,
         spotcheck_rate=rate,
         spotcheck_min=minimum,
+        mode=body.mode,
         created_at=datetime.now(UTC),
     )
     db.add(new_run)
@@ -259,7 +271,10 @@ async def create_or_resume_screening_run(
         },
     )
     await db.commit()
-    screen_coordinator.delay(new_run.id)
+    if body.mode == "batch":
+        submit_batch_run.delay(new_run.id)
+    else:
+        screen_coordinator.delay(new_run.id)
     return new_run
 
 
@@ -416,11 +431,28 @@ async def cancel_screening_run(
     run = await db.get(ScreeningRun, run_id)
     if run is None or run.project_id != project_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Screening run not found")
-    if run.status in ("completed", "paused"):
+    if run.status in ("completed", "paused", "cancelled", "failed"):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Cannot pause a run with status '{run.status}'",
         )
+    if run.mode == "batch":
+        # A batch run cannot be paused: cancel its jobs at Google. Records whose answers were
+        # not stored yet stay unscreened, and a new run (live or batch) can take them.
+        run.status = "cancelled"
+        run.completed_at = datetime.now(UTC)
+        await activity.record(
+            db,
+            project_id,
+            activity.SCREENING_PAUSED,
+            f"Cancelled batch {_stage_label(run.stage)} screening at {run.screened_count} "
+            f"of {run.total_articles} articles.",
+            user_id=user.id,
+            detail={"run_id": run.id, "stage": run.stage, "mode": "batch"},
+        )
+        await db.commit()
+        cancel_batch_run.delay(run.id)
+        return run
     run.status = "paused"
     await activity.record(
         db,

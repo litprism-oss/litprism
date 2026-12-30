@@ -58,6 +58,8 @@ class MeOut(BaseModel):
     avatar_url: str | None
     is_anonymous: bool
     is_admin: bool
+    # The configured screening model can run as a batch (Gemini only).
+    batch_supported: bool = False
 
 
 class NotificationOut(BaseModel):
@@ -272,6 +274,16 @@ class ScreeningRunCreate(BaseModel):
     # Human spot-check of model excludes. None = default for the review type; 0 = off.
     spotcheck_rate: float | None = Field(default=None, ge=0, le=1)
     spotcheck_min: int | None = Field(default=None, ge=0, le=100_000)
+    # "batch" = Google's Batch API: cheaper, answers within 24 hours. Gemini only.
+    mode: Literal["live", "batch"] = "live"
+
+
+class BatchJobOut(BaseModel):
+    name: str
+    state: str  # pending | running | succeeded | failed | cancelled | expired
+    request_count: int = 0
+
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ScreeningRunUpdate(BaseModel):
@@ -300,6 +312,12 @@ class ScreeningRunOut(BaseModel):
     spotcheck_min: int | None = None
     # The automatic second pass over transient failures is waiting or running.
     auto_retry_pending: bool = False
+    mode: str = "live"
+    batch_jobs: list[BatchJobOut] | None = None
+    batch_submitted_at: datetime | None = None
+    batch_checked_at: datetime | None = None
+    batch_waiting: bool = False  # a batch run still waiting on Google
+    batch_error: str | None = None
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -606,6 +624,10 @@ class BenchmarkRunOut(BaseModel):
     escalation_model: str | None = None
     escalated: int | None = None
     escalation_note: str | None = None  # set when a run is started
+    mode: str = "live"
+    batch_jobs: list[BatchJobOut] | None = None
+    batch_submitted_at: datetime | None = None
+    batch_checked_at: datetime | None = None
 
     model_config = {"from_attributes": True}
 
@@ -617,6 +639,7 @@ class BenchmarkRunIn(BaseModel):
     model: str | None = Field(default=None, max_length=200)
     # The stronger model for the escalation strategies; ignored by the others.
     escalation_model: str | None = Field(default=None, max_length=200)
+    mode: Literal["live", "batch"] = "live"
 
 
 class BenchmarkCompareRow(BaseModel):
