@@ -29,6 +29,27 @@ export interface NotificationListOut {
   unread_count: number
 }
 
+export type ActiveTaskKind = 'screening' | 'batch_screening' | 'benchmark' | 'fulltext' | 'search'
+
+/** One task running right now: `GET /tasks/active`. */
+export interface ActiveTaskOut {
+  kind: ActiveTaskKind
+  project_id: string | null
+  project_name: string | null
+  title: string
+  done: number | null
+  total: number | null
+  errors: number
+  started_at: string | null
+  detail: string | null
+  link: string
+  run_id: string | null
+}
+
+export interface ActiveTasksOut {
+  tasks: ActiveTaskOut[]
+}
+
 export type EmailNotifications = 'long' | 'all' | 'off'
 
 export interface NotificationSettingsIn {

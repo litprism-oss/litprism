@@ -1,5 +1,6 @@
 import type {
   MeOut,
+  ActiveTasksOut,
   NotificationListOut,
   NotificationOut,
   NotificationSettingsIn,
@@ -92,6 +93,9 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 export const api = {
   me: {
     get: () => request<MeOut>('/me'),
+  },
+  tasks: {
+    active: () => request<ActiveTasksOut>('/tasks/active'),
   },
   notifications: {
     list: () => request<NotificationListOut>('/notifications'),
