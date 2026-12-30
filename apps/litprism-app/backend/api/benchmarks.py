@@ -7,6 +7,7 @@ from db.models import BenchmarkDataset, BenchmarkRecord, BenchmarkRun
 from dependencies import CurrentUser, Member
 from fastapi import APIRouter, Depends, HTTPException, status
 from litprism.screen.strategies import ESCALATION_STRATEGIES, get_strategy
+from services import quota
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tasks.batch import submit_batch_benchmark
@@ -182,7 +183,9 @@ async def start_benchmark(
         raise HTTPException(status_code=404, detail="Benchmark not found")
     active = (
         await db.execute(
-            select(BenchmarkRun.id).where(BenchmarkRun.status.in_(("pending", "running"))).limit(1)
+            select(BenchmarkRun.id)
+            .where(BenchmarkRun.status.in_(("pending", "running", "paused")))
+            .limit(1)
         )
     ).first()
     if active:
@@ -213,6 +216,7 @@ async def start_benchmark(
         run_benchmark.delay(run.id)
     out = BenchmarkRunOut.model_validate(run)
     out.estimated_calls = (with_abstract or 0) * strategy.calls_per_record
+    out.daily_calls_used, out.daily_calls_left = quota.daily_calls(model)
     if escalation_model:
         out.escalation_note = "plus one stronger-model call per unsure record (often 10–30 %)"
     return out
@@ -224,4 +228,38 @@ async def get_run(run_id: str, _: CurrentUser, db: DB) -> BenchmarkRunOut:
     run = await db.get(BenchmarkRun, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="Run not found")
+    return BenchmarkRunOut.model_validate(run)
+
+
+@router.post("/runs/{run_id}/resume", response_model=BenchmarkRunOut)
+async def resume_run(run_id: str, _: Member, db: DB) -> BenchmarkRunOut:
+    """ "Try now": continue a run paused at the AI's daily limit without waiting."""
+    run = await db.get(BenchmarkRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    if run.status != "paused":
+        raise HTTPException(
+            status_code=409, detail=f"Cannot resume a run with status '{run.status}'"
+        )
+    run.status, run.paused_reason, run.resume_at = "pending", None, None
+    await db.commit()
+    await db.refresh(run)
+    run_benchmark.delay(run.id)
+    return BenchmarkRunOut.model_validate(run)
+
+
+@router.post("/runs/{run_id}/cancel", response_model=BenchmarkRunOut)
+async def cancel_run(run_id: str, _: Member, db: DB) -> BenchmarkRunOut:
+    """Stop a paused run for good; the records already scored are dropped."""
+    run = await db.get(BenchmarkRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    if run.status != "paused":
+        raise HTTPException(
+            status_code=409, detail=f"Cannot cancel a run with status '{run.status}'"
+        )
+    run.status, run.error, run.completed_at = "failed", "Cancelled", datetime.now(UTC)
+    run.paused_reason, run.resume_at, run.partial = None, None, None
+    await db.commit()
+    await db.refresh(run)
     return BenchmarkRunOut.model_validate(run)

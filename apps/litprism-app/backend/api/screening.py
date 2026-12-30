@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, 
 from litprism.screen.criteria import Criteria
 from litprism.screen.models import ReviewType as ScreenReviewType
 from litprism.screen.screener import Screener
-from services import activity, sample, spotcheck
+from services import activity, quota, sample, spotcheck
 from services.exclusion import suggest_reason
 from services.label_check import (
     LabelRow,
@@ -157,6 +157,13 @@ async def _reject_if_run_active(db: AsyncSession, project_id: str, stage: str) -
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=ACTIVE_RUN_MESSAGE)
 
 
+def _with_daily_calls(run: ScreeningRun) -> ScreeningRunOut:
+    """The run as the API returns it, plus today's AI call count (and what is left)."""
+    out = ScreeningRunOut.model_validate(run)
+    out.daily_calls_used, out.daily_calls_left = quota.daily_calls()
+    return out
+
+
 @router.post(
     "/{project_id}/screening/run",
     status_code=202,
@@ -220,6 +227,8 @@ async def create_or_resume_screening_run(
         # The coordinator ignores paused runs, so un-pause before re-dispatching.
         if existing_run.status == "paused":
             existing_run.status = "pending"
+            existing_run.paused_reason = None
+            existing_run.resume_at = None
         existing_run.resumed_at = datetime.now(UTC)
         await activity.record(
             db,
@@ -232,7 +241,7 @@ async def create_or_resume_screening_run(
         )
         await db.commit()
         screen_coordinator.delay(existing_run.id)
-        return existing_run
+        return _with_daily_calls(existing_run)
 
     # Count articles in this project for the total_articles field.
     total_articles = (
@@ -275,7 +284,7 @@ async def create_or_resume_screening_run(
         submit_batch_run.delay(new_run.id)
     else:
         screen_coordinator.delay(new_run.id)
-    return new_run
+    return _with_daily_calls(new_run)
 
 
 @router.get("/{project_id}/screening/runs", response_model=list[ScreeningRunOut])
@@ -351,6 +360,8 @@ async def resume_screening_run(
             detail="Run is already running",
         )
     run.status = "pending"
+    run.paused_reason = None
+    run.resume_at = None
     run.resumed_at = datetime.now(UTC)
     await activity.record(
         db,
@@ -431,6 +442,22 @@ async def cancel_screening_run(
     run = await db.get(ScreeningRun, run_id)
     if run is None or run.project_id != project_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Screening run not found")
+    if run.status == "paused" and run.paused_reason == quota.DAILY_LIMIT:
+        run.status = "cancelled"
+        run.completed_at = datetime.now(UTC)
+        run.paused_reason = None
+        run.resume_at = None
+        await activity.record(
+            db,
+            project_id,
+            activity.SCREENING_CANCELLED,
+            f"Cancelled {_stage_label(run.stage)} screening at {run.screened_count} "
+            f"of {run.total_articles} articles.",
+            user_id=user.id,
+            detail={"run_id": run.id, "stage": run.stage},
+        )
+        await db.commit()
+        return run
     if run.status in ("completed", "paused", "cancelled", "failed"):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

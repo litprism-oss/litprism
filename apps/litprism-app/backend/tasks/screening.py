@@ -169,7 +169,15 @@ async def _run_chunk(screening_run_id: str, article_ids: list[str]) -> None:
         else:
             screenable, no_fulltext = articles, []
 
-        results, errors = await screener.ascreen_batch(screenable, screen_criteria, stage=run.stage)
+        from litprism.screen.llm import DailyQuotaExceeded
+
+        try:
+            results, errors = await screener.ascreen_batch(
+                screenable, screen_criteria, stage=run.stage
+            )
+        except DailyQuotaExceeded as quota:
+            await _pause_for_daily_limit(db, run, quota)
+            return
 
         now = datetime.now(UTC)
         decisions: list[tuple[str, str, float]] = []  # announced to the browser after the commit
@@ -285,6 +293,30 @@ async def _run_chunk(screening_run_id: str, article_ids: list[str]) -> None:
         # Mark run completed if no articles remain unscreened; otherwise send the next chunk.
         await _maybe_complete_run(run.id, run.project_id, run.criteria_id, run.stage, db)
         await _dispatch_next_chunk(db, run.id)
+
+
+async def _pause_for_daily_limit(db: AsyncSession, run, quota) -> None:
+    """The AI's daily limit is reached: keep every stored result, stop, continue at resume_at."""
+    from services import notifications
+    from services import quota as quota_service
+
+    await db.refresh(run)
+    if run.status in ("cancelled", "completed", "failed"):
+        return
+    run.status = "paused"
+    run.paused_reason = quota_service.DAILY_LIMIT
+    run.resume_at = quota.resume_at
+    await db.commit()
+    stage = "full-text" if run.stage == "fulltext" else "abstract"
+    await quota_service.notify_paused(
+        db,
+        run_id=run.id,
+        user_ids=await notifications.project_recipients(db, run.project_id),
+        project_id=run.project_id,
+        link=f"/projects/{run.project_id}/screening",
+        resume_at=quota.resume_at,
+        what=f"{stage} screening",
+    )
 
 
 async def _dispatch_next_chunk(db: AsyncSession, run_id: str) -> bool:

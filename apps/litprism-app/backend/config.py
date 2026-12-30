@@ -11,6 +11,10 @@ class Settings(BaseSettings):
     llm_model: str = "gpt-5.4-mini"
     # Default stronger model for the benchmark escalation strategies ("" = none; ask per run).
     llm_escalation_model: str = ""
+    # Calls the AI provider allows per day per model (0 = unknown). Used for the pre-run warning.
+    llm_daily_limit: int = 0
+    # Time zone shown in "continues at 09:00" when the AI's daily limit pauses a run.
+    quota_timezone: str = "Europe/Zurich"
     azure_api_key: str = ""
     azure_api_base: str = ""
     azure_api_version: str = "2024-02-01"

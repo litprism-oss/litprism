@@ -199,6 +199,7 @@ Variables (Variables tab, not Secrets):
 | `CORS_ORIGIN_REGEX` | optional | extra origins as a regex, for Vercel previews: `https://litprism-[a-z0-9-]+\.vercel\.app` (see "Preview deployments") |
 | `LLM_PROVIDER` | optional | `openai`, `gemini`, `azure` or `ollama`. Inferred from whichever API key you set |
 | `LLM_CONCURRENCY` | optional | articles screened at once; default 3 for Gemini (free keys rate-limit quickly), 10 for other providers |
+| `LLM_DAILY_LIMIT` | optional | AI calls the provider allows per day per model (Gemini free tier: 500). Only used to warn before a run; runs pause by themselves when the provider refuses (GitHub variable of the same name) |
 | `LLM_MODEL` | optional | defaults: `gpt-4o-mini` for OpenAI, `gemini-3.5-flash-lite` for Gemini |
 | `EMAIL_FROM` | optional | sender of the task-finished emails, e.g. `LitPrism <notify@litprism.org>` (domain verified in Resend); needs the `RESEND_API_KEY` secret |
 | `APP_URL` | optional | base URL used in the email button (default `https://www.litprism.org`) |

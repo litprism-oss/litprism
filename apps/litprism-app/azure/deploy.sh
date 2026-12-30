@@ -146,6 +146,7 @@ apps() {
     envvars+=("BOOTSTRAP_OWNER_EMAIL=${BOOTSTRAP_OWNER_EMAIL}")
   fi
   if [[ -n "${LLM_CONCURRENCY:-}" ]]; then envvars+=("LLM_CONCURRENCY=${LLM_CONCURRENCY}"); fi
+  if [[ -n "${LLM_DAILY_LIMIT:-}" ]]; then envvars+=("LLM_DAILY_LIMIT=${LLM_DAILY_LIMIT}"); fi
   local pair name var
   for pair in openai-api-key:OPENAI_API_KEY gemini-api-key:GEMINI_API_KEY \
               pubmed-api-key:PUBMED_API_KEY \

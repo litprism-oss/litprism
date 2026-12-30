@@ -51,6 +51,13 @@ class ProjectOut(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+class AiQuotaOut(BaseModel):
+    """AI calls counted today (provider day, Pacific time) and, when known, how many are left."""
+
+    daily_calls_used: int | None = None
+    daily_calls_left: int | None = None
+
+
 class MeOut(BaseModel):
     id: str
     email: str | None
@@ -106,6 +113,9 @@ class ActiveTaskOut(BaseModel):
     detail: str | None
     link: str
     run_id: str | None
+    # "paused" when the AI's daily limit was reached; resume_at is when it continues by itself.
+    status: str = "running"
+    resume_at: datetime | None = None
 
 
 class ActiveTasksOut(BaseModel):
@@ -338,6 +348,11 @@ class ScreeningRunOut(BaseModel):
     batch_checked_at: datetime | None = None
     batch_waiting: bool = False  # a batch run still waiting on Google
     batch_error: str | None = None
+    paused_reason: str | None = None
+    resume_at: datetime | None = None
+    # Set when a run is started: AI calls counted today, and left when LLM_DAILY_LIMIT is set.
+    daily_calls_used: int | None = None
+    daily_calls_left: int | None = None
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -648,6 +663,10 @@ class BenchmarkRunOut(BaseModel):
     batch_jobs: list[BatchJobOut] | None = None
     batch_submitted_at: datetime | None = None
     batch_checked_at: datetime | None = None
+    paused_reason: str | None = None
+    resume_at: datetime | None = None
+    daily_calls_used: int | None = None
+    daily_calls_left: int | None = None
 
     model_config = {"from_attributes": True}
 

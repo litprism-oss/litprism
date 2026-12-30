@@ -360,6 +360,10 @@ class ScreeningRun(Base):
         DateTime(timezone=True), nullable=True
     )
     batch_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # status "paused": paused_reason is None for a pause by a person, "daily_limit" when the
+    # AI's daily limit was reached (the run then continues by itself at resume_at).
+    paused_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    resume_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     project: Mapped["Project"] = relationship(back_populates="screening_runs")
     criteria: Mapped["Criteria"] = relationship(back_populates="screening_runs")
@@ -531,6 +535,10 @@ class BenchmarkRun(Base):
     batch_checked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Paused at the AI's daily limit: when it continues, and the work done so far.
+    paused_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    resume_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    partial: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class Notification(Base):
