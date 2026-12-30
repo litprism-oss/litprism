@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bestBalanceKey, estimatedCalls, formatDuration } from '@/lib/benchmarkCompare'
+import { bestBalanceKey, estimatedCalls, formatDuration, isEscalation, rowKey, rowLabel, sentToStronger } from '@/lib/benchmarkCompare'
 import type { BenchmarkCompareRow, BenchmarkMetrics } from '@/lib/types'
 
 function row(strategy: BenchmarkCompareRow['strategy'], recall: number | null, work_saved: number): BenchmarkCompareRow {
@@ -7,6 +7,7 @@ function row(strategy: BenchmarkCompareRow['strategy'], recall: number | null, w
   return {
     dataset_slug: 'd', dataset_name: 'D', strategy, model: 'm', run_id: strategy, completed_at: null,
     metrics, calls: 1, input_tokens: null, output_tokens: null, duration_seconds: null, excluded_from_scoring: 0,
+    escalation_model: null, escalated: null, escalated_share: null,
   }
 }
 
@@ -36,5 +37,27 @@ describe('helpers', () => {
     expect(formatDuration(null)).toBe('n/a')
     expect(formatDuration(42.4)).toBe('42 s')
     expect(formatDuration(300)).toBe('5 min')
+  })
+})
+
+describe('escalation', () => {
+  it('knows which strategies need a stronger model', () => {
+    expect(isEscalation('escalate')).toBe(true)
+    expect(isEscalation('two-pass-escalate')).toBe(true)
+    expect(isEscalation('baseline')).toBe(false)
+  })
+  it('labels rows with both models', () => {
+    const r = { ...row('escalate', 0.9, 0.5), model: 'cheap', escalation_model: 'strong' }
+    expect(rowLabel(r)).toBe('Escalate · cheap → strong')
+    expect(rowLabel(row('baseline', 0.9, 0.5))).toBe('Baseline · m')
+    expect(rowKey(r)).toBe('escalate|cheap|strong')
+  })
+  it('shows how many records went to the stronger model', () => {
+    expect(sentToStronger({ escalated: 18, escalated_share: 0.16 })).toBe('18 (16 %)')
+    expect(sentToStronger({ escalated: null, escalated_share: null })).toBe('—')
+  })
+  it('counts two calls per record for two-pass + escalate', () => {
+    expect(estimatedCalls(110, 'two-pass-escalate')).toBe(220)
+    expect(estimatedCalls(110, 'escalate')).toBe(110)
   })
 })

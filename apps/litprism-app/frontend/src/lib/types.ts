@@ -478,13 +478,23 @@ export interface BenchmarkRunOut {
   duration_seconds: number | null
   excluded_from_scoring: number
   estimated_calls: number | null
+  escalation_model: string | null
+  escalated: number | null
+  escalation_note: string | null
 }
 
-export type BenchmarkStrategy = 'baseline' | 'two-pass' | 'per-criterion' | 'few-shot'
+export type BenchmarkStrategy =
+  | 'baseline'
+  | 'two-pass'
+  | 'per-criterion'
+  | 'few-shot'
+  | 'escalate'
+  | 'two-pass-escalate'
 
 export interface BenchmarkRunIn {
   strategy: BenchmarkStrategy
   model: string | null
+  escalation_model: string | null
 }
 
 export interface BenchmarkCompareRow {
@@ -500,6 +510,9 @@ export interface BenchmarkCompareRow {
   output_tokens: number | null
   duration_seconds: number | null
   excluded_from_scoring: number
+  escalation_model: string | null
+  escalated: number | null
+  escalated_share: number | null
 }
 
 export interface BenchmarkDatasetOut {
@@ -511,6 +524,7 @@ export interface BenchmarkDatasetOut {
   record_count: number
   relevant_count: number
   records_with_abstract: number
+  default_escalation_model: string | null
   latest_run: BenchmarkRunOut | null
 }
 

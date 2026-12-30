@@ -7,7 +7,11 @@ import {
   estimatedCalls,
   formatDuration,
   groupByDataset,
+  isEscalation,
   rowKey,
+  rowLabel,
+  sentToStronger,
+  strategyName,
 } from '@/lib/benchmarkCompare'
 import type { BenchmarkDatasetOut, BenchmarkStrategy } from '@/lib/types'
 import { PageHeader } from '@/components/common/PageHeader'
@@ -16,6 +20,7 @@ import { Skeleton } from '@/components/common/Skeleton'
 import { ProgressBar } from '@/components/common/ProgressBar'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { StrongerModelField } from '@/components/benchmarks/StrongerModelField'
 
 const pct = (v: number | null | undefined) => (v == null ? 'n/a' : `${(v * 100).toFixed(1)}%`)
 
@@ -33,8 +38,11 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
   const start = useStartBenchmark()
   const [strategy, setStrategy] = useState<BenchmarkStrategy>('baseline')
   const [model, setModel] = useState('')
+  const [stronger, setStronger] = useState('')
   const info = STRATEGIES.find((s) => s.value === strategy)!
   const calls = estimatedCalls(ds.records_with_abstract, strategy)
+  const escalating = isEscalation(strategy)
+  const strongerModel = stronger.trim() || ds.default_escalation_model || ''
   const run = ds.latest_run
   const running = run?.status === 'pending' || run?.status === 'running'
   const m = run?.status === 'completed' ? run.metrics : null
@@ -131,8 +139,9 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
           )}
           <p className="text-xs text-text-2">
             {m.errors > 0 && `${m.errors} could not be screened. `}
-            {run && `Strategy: ${STRATEGIES.find((s) => s.value === run.strategy)?.label ?? run.strategy}. `}
+            {run && `Strategy: ${strategyName(run.strategy)}. `}
             {run?.model_used && `Model: ${run.model_used}. `}
+            {run?.escalation_model && `Stronger model: ${run.escalation_model}${run.escalated != null ? ` (asked about ${run.escalated} records)` : ''}. `}
             {run && run.excluded_from_scoring > 0 && `${run.excluded_from_scoring} example records were shown to the AI and left out of the scores.`}
           </p>
         </>
@@ -166,20 +175,37 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
           />
           <span className="text-xs text-text-2">Same provider as the default; type another model name.</span>
         </label>
+        <StrongerModelField
+          strategy={strategy}
+          value={stronger}
+          onChange={setStronger}
+          serverDefault={ds.default_escalation_model}
+          disabled={running}
+        />
       </div>
 
       <Button
         className="min-h-11"
         onClick={() =>
           start.mutate(
-            { slug: ds.slug, strategy, model: model.trim() || null },
+            {
+              slug: ds.slug,
+              strategy,
+              model: model.trim() || null,
+              escalation_model: escalating ? strongerModel || null : null,
+            },
             { onError: (e) => toast.error(e.message) },
           )
         }
-        disabled={running || busy || start.isPending}
+        disabled={running || busy || start.isPending || (escalating && !strongerModel)}
       >
-        {running ? 'Running…' : `Run ${info.label.toLowerCase()} · about ${calls.toLocaleString()} AI calls`}
+        {running
+          ? 'Running…'
+          : `Run ${(info.short ?? info.label).toLowerCase()} · about ${calls.toLocaleString()} AI calls${escalating ? ', plus one stronger-model call per unsure record' : ''}`}
       </Button>
+      {escalating && !strongerModel && (
+        <p className="text-xs text-text-2">Type a stronger model to run this strategy.</p>
+      )}
     </section>
   )
 }
@@ -203,7 +229,7 @@ function CompareSection({ anyRunning }: { anyRunning: boolean }) {
         return (
           <div key={g.slug} className="overflow-x-auto">
             <h3 className="mb-1.5 text-[13px] font-semibold">{g.name}</h3>
-            <table className="w-full min-w-[640px] text-left text-xs">
+            <table className="w-full min-w-[760px] text-left text-xs">
               <thead className="text-text-2">
                 <tr>
                   <th className="py-1 pr-2 font-medium">Strategy</th>
@@ -212,6 +238,7 @@ function CompareSection({ anyRunning }: { anyRunning: boolean }) {
                   <th className="px-2 font-medium">Work saved</th>
                   <th className="px-2 font-medium">Errors</th>
                   <th className="px-2 font-medium">AI calls</th>
+                  <th className="px-2 font-medium">Sent to stronger model</th>
                   <th className="px-2 font-medium">Time</th>
                 </tr>
               </thead>
@@ -220,9 +247,8 @@ function CompareSection({ anyRunning }: { anyRunning: boolean }) {
                   <tr key={rowKey(r)} className="border-t border-line">
                     <td className="py-1.5 pr-2">
                       <span className="font-semibold">
-                        {STRATEGIES.find((s) => s.value === r.strategy)?.label ?? r.strategy}
+                        {rowLabel(r)}
                       </span>
-                      {r.model && <span className="text-text-2"> · {r.model}</span>}
                       {best === rowKey(r) && (
                         <span className="ml-2 rounded-full bg-primary/10 px-2 py-0.5 font-semibold text-primary">
                           Best balance
@@ -234,6 +260,7 @@ function CompareSection({ anyRunning }: { anyRunning: boolean }) {
                     <td className="px-2 tabular-nums">{pct(r.metrics.work_saved)}</td>
                     <td className="px-2 tabular-nums">{r.metrics.errors}</td>
                     <td className="px-2 tabular-nums">{r.calls.toLocaleString()}</td>
+                    <td className="px-2 tabular-nums">{sentToStronger(r)}</td>
                     <td className="px-2 tabular-nums">{formatDuration(r.duration_seconds)}</td>
                   </tr>
                 ))}

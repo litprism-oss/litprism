@@ -1,11 +1,36 @@
 import type { BenchmarkCompareRow, BenchmarkStrategy } from '@/lib/types'
 
-export const STRATEGIES: { value: BenchmarkStrategy; label: string; calls: number; blurb: string }[] = [
+export const STRATEGIES: { value: BenchmarkStrategy; label: string; short?: string; calls: number; blurb: string }[] = [
   { value: 'baseline', label: 'Baseline', calls: 1, blurb: 'One AI call per record, as reviews screen today.' },
   { value: 'two-pass', label: 'Two-pass', calls: 2, blurb: 'Asks twice; if the two answers differ, the record goes to a person.' },
   { value: 'per-criterion', label: 'Per-criterion', calls: 1, blurb: 'Answers each criterion on its own; the decision is combined by rules, not by the AI.' },
   { value: 'few-shot', label: 'Few-shot', calls: 1, blurb: 'Shows the AI six solved examples first (those records are not scored).' },
+  { value: 'escalate', label: 'Escalate: ask a stronger model about unsure records', short: 'Escalate', calls: 1, blurb: 'A cheap model screens every record; only the ones it is unsure about are asked again by a stronger model.' },
+  { value: 'two-pass-escalate', label: 'Two-pass + escalate', short: 'Two-pass + escalate', calls: 2, blurb: 'Asks the cheap model twice; disagreements and unsure answers go to the stronger model.' },
 ]
+
+export const ESCALATION_STRATEGIES: BenchmarkStrategy[] = ['escalate', 'two-pass-escalate']
+
+export const isEscalation = (s: BenchmarkStrategy) => ESCALATION_STRATEGIES.includes(s)
+
+export function strategyName(s: BenchmarkStrategy): string {
+  const info = STRATEGIES.find((x) => x.value === s)
+  return info?.short ?? info?.label ?? s
+}
+
+/** "Escalate · cheap → strong"; other strategies: "Baseline · model". */
+export function rowLabel(r: Pick<BenchmarkCompareRow, 'strategy' | 'model' | 'escalation_model'>): string {
+  const base = strategyName(r.strategy)
+  if (!r.model && !r.escalation_model) return base
+  const models = r.escalation_model ? `${r.model ?? 'default'} → ${r.escalation_model}` : r.model
+  return `${base} · ${models}`
+}
+
+/** "18 (16 %)" for escalation runs, "—" for the others. */
+export function sentToStronger(r: Pick<BenchmarkCompareRow, 'escalated' | 'escalated_share'>): string {
+  if (r.escalated == null) return '—'
+  return r.escalated_share == null ? `${r.escalated}` : `${r.escalated} (${Math.round(r.escalated_share * 100)} %)`
+}
 
 /** Minimum share of records set aside for a strategy to count as "Best balance". */
 export const MIN_WORK_SAVED = 0.3
@@ -15,8 +40,8 @@ export function estimatedCalls(recordsWithAbstract: number, strategy: BenchmarkS
   return recordsWithAbstract * per
 }
 
-export function rowKey(r: Pick<BenchmarkCompareRow, 'strategy' | 'model'>): string {
-  return `${r.strategy}|${r.model ?? ''}`
+export function rowKey(r: Pick<BenchmarkCompareRow, 'strategy' | 'model' | 'escalation_model'>): string {
+  return `${r.strategy}|${r.model ?? ''}${r.escalation_model ? `|${r.escalation_model}` : ''}`
 }
 
 /**
