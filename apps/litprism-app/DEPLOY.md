@@ -186,7 +186,7 @@ Secrets:
 | `SECRET_KEY` | any random string, 40+ characters |
 | `OPENAI_API_KEY` **or** `GEMINI_API_KEY` | key for the LLM that screens abstracts (set one; Google AI Studio keys work for Gemini) |
 
-Optional secrets: `PUBMED_API_KEY`, `SEMANTIC_SCHOLAR_API_KEY`, `UNPAYWALL_EMAIL`.
+Optional secrets: `PUBMED_API_KEY`, `SEMANTIC_SCHOLAR_API_KEY`, `UNPAYWALL_EMAIL`, `RESEND_API_KEY` (email when a long task finishes; without it the in-app bell still works).
 
 Variables (Variables tab, not Secrets):
 
@@ -200,6 +200,8 @@ Variables (Variables tab, not Secrets):
 | `LLM_PROVIDER` | optional | `openai`, `gemini`, `azure` or `ollama`. Inferred from whichever API key you set |
 | `LLM_CONCURRENCY` | optional | articles screened at once; default 3 for Gemini (free keys rate-limit quickly), 10 for other providers |
 | `LLM_MODEL` | optional | defaults: `gpt-4o-mini` for OpenAI, `gemini-3.5-flash-lite` for Gemini |
+| `EMAIL_FROM` | optional | sender of the task-finished emails, e.g. `LitPrism <notify@litprism.org>` (domain verified in Resend); needs the `RESEND_API_KEY` secret |
+| `APP_URL` | optional | base URL used in the email button (default `https://www.litprism.org`) |
 | `LLM_ESCALATION_MODEL` | optional | default stronger model for the Benchmarks escalation strategies (GitHub variable of the same name) |
 
 Optional secret `SUPABASE_JWT_SECRET`: only for an older Supabase project that still signs
