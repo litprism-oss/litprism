@@ -1,3 +1,4 @@
+import { LeaveNote } from '@/components/common/LeaveNote'
 import type { ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -54,6 +55,7 @@ export function FulltextRetrievalPanel({ projectId, candidateCount }: FulltextRe
         <p className="mt-1">
           Articles without full text stay in the review and need manual review.
         </p>
+        <LeaveNote />
       </>
     )
   } else if (retrievalComplete && eligible > 0) {

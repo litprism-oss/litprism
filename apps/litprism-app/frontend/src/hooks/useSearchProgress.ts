@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ScreeningProgressEvent } from '@/lib/types'
 import { getAccessToken } from '@/lib/supabase'
+import { useRefreshNotifications } from '@/hooks/useNotifications'
 
 export interface SearchProgressEvent {
   event: 'search_progress' | 'search_complete' | 'search_error' | 'search_source_error'
@@ -19,6 +20,7 @@ export function useSearchProgress(projectId: string | null) {
   const [events, setEvents] = useState<ProgressEvent[]>([])
   const [isConnected, setIsConnected] = useState(false)
   const wsRef = useRef<WebSocket | null>(null)
+  const refreshNotifications = useRefreshNotifications()
 
   useEffect(() => {
     if (!projectId) return
@@ -36,12 +38,14 @@ export function useSearchProgress(projectId: string | null) {
     ws.onmessage = (e) => {
       const data = JSON.parse(e.data) as ProgressEvent
       setEvents((prev) => [...prev, data])
+      // A finished task has just written a notification; fetch it now instead of in 30 s.
+      if (/complete/.test(String(data.event))) void refreshNotifications()
     }
     return () => {
       ws.close()
       setIsConnected(false)
     }
-  }, [projectId])
+  }, [projectId, refreshNotifications])
 
   const clearEvents = () => setEvents([])
   return { events, isConnected, clearEvents }

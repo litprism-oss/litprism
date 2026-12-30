@@ -11,6 +11,7 @@ celery_app = Celery(
         "tasks.fulltext",
         "tasks.watchdog",
         "tasks.benchmark",
+        "tasks.notifications",
     ],
 )
 celery_app.conf.task_serializer = "json"

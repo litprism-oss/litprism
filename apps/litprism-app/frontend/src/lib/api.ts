@@ -1,5 +1,9 @@
 import type {
   MeOut,
+  NotificationListOut,
+  NotificationOut,
+  NotificationSettingsIn,
+  NotificationSettingsOut,
   ProjectOut,
   ProjectCreate,
   SampleProjectCreate,
@@ -88,6 +92,19 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 export const api = {
   me: {
     get: () => request<MeOut>('/me'),
+  },
+  notifications: {
+    list: () => request<NotificationListOut>('/notifications'),
+    markRead: (id: string) => request<NotificationOut>(`/notifications/${id}/read`, { method: 'POST' }),
+    readAll: () => request<void>('/notifications/read-all', { method: 'POST' }),
+    getSettings: () => request<NotificationSettingsOut>('/me/notification-settings'),
+    putSettings: (body: NotificationSettingsIn) =>
+      request<NotificationSettingsOut>('/me/notification-settings', {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      }),
+    sendTest: () =>
+      request<{ message: string }>('/me/notification-settings/test', { method: 'POST' }),
   },
   benchmarks: {
     list: () => request<BenchmarkDatasetOut[]>('/benchmarks'),

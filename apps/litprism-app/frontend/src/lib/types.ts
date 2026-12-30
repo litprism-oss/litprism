@@ -6,6 +6,41 @@ export type ReviewType =
   | 'state_of_art'
 
 /** `GET /me`. No credits field yet: Session 16.3 adds it, and the credits chip with it. */
+export type NotificationKind =
+  | 'screening_done'
+  | 'screening_failed'
+  | 'fulltext_done'
+  | 'benchmark_done'
+  | 'batch_done'
+
+export interface NotificationOut {
+  id: string
+  project_id: string | null
+  kind: NotificationKind
+  title: string
+  body: string
+  link: string
+  created_at: string
+  read_at: string | null
+}
+
+export interface NotificationListOut {
+  items: NotificationOut[]
+  unread_count: number
+}
+
+export type EmailNotifications = 'long' | 'all' | 'off'
+
+export interface NotificationSettingsIn {
+  notify_email: string | null
+  email_notifications: EmailNotifications
+}
+
+export interface NotificationSettingsOut extends NotificationSettingsIn {
+  account_email: string | null
+  email_configured: boolean
+}
+
 export interface MeOut {
   id: string
   email: string | null

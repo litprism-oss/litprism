@@ -11,6 +11,7 @@ from api.criteria import router as criteria_router
 from api.export import router as export_router
 from api.fulltext import router as fulltext_router
 from api.me import router as me_router
+from api.notifications import router as notifications_router
 from api.projects import router as projects_router
 from api.screening import router as screening_router
 from api.search import router as search_router
@@ -53,6 +54,7 @@ app = FastAPI(title="LitPrism API", version="0.1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, **settings.cors_kwargs)
 
 app.include_router(me_router)
+app.include_router(notifications_router)
 app.include_router(projects_router)
 app.include_router(criteria_router)
 app.include_router(search_router)

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { ChevronRight, CircleUser, HelpCircle, Menu, Plus, Triangle } from 'lucide-react'
 import { toast } from 'sonner'
@@ -7,6 +8,8 @@ import { useMe } from '@/hooks/useMe'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { supabase } from '@/lib/supabase'
 import { cn } from '@/lib/utils'
+import { NotificationBell } from '@/components/layout/NotificationBell'
+import { NotificationSettingsDialog } from '@/components/layout/NotificationSettingsDialog'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -74,6 +77,7 @@ export function TopNav() {
   const { guideEnabled, toggleGuide, setMobileNavOpen, setMobileGuideOpen } = useUIStore()
   const isMobile = useIsMobile()
   const { data: me } = useMe()
+  const [notifyOpen, setNotifyOpen] = useState(false)
 
   const projectId = pathname.match(/\/projects\/([^/]+)/)?.[1]
   const isInsideProject = !!projectId && projectId !== 'new'
@@ -121,6 +125,8 @@ export function TopNav() {
           <HelpCircle className="size-5" aria-hidden="true" />
         </button>
 
+        <NotificationBell className={iconButton} />
+
         {/* The dashboard has no button of its own until Session 17.3 */}
         {!isInsideProject && pathname !== '/projects/new' && (
           <Link
@@ -151,6 +157,7 @@ export function TopNav() {
             <DropdownMenuItem onSelect={() => navigate('/projects/new')}>New review</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => navigate('/')}>All reviews</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => navigate('/benchmarks')}>Benchmarks</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setNotifyOpen(true)}>Notifications</DropdownMenuItem>
             {supabase && (
               <>
                 <DropdownMenuSeparator />
@@ -162,6 +169,7 @@ export function TopNav() {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      <NotificationSettingsDialog open={notifyOpen} onOpenChange={setNotifyOpen} />
     </header>
   )
 }

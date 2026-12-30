@@ -14,6 +14,7 @@ import { ProgressBar } from '@/components/common/ProgressBar'
 import { StatCard } from '@/components/common/StatCard'
 import { Button } from '@/components/ui/button'
 import { DecisionBadge } from './DecisionBadge'
+import { LeaveNote } from '@/components/common/LeaveNote'
 
 interface Props {
   projectId: string
@@ -139,6 +140,7 @@ export function ScreeningProgress({ projectId, run, events, criteriaVersion }: P
           <div>
             <h2 id="run-h" className="text-lg font-semibold text-ink">{title}</h2>
             <p className="text-[13px] text-text-2" role="status">{text}</p>
+            {run.status === 'running' && <LeaveNote />}
             <p className="mt-1 text-xs text-text-3">
               {run.stage === 'abstract' ? 'Abstracts' : 'Full text'}
               {criteriaVersion != null && ` · criteria version ${criteriaVersion}`}

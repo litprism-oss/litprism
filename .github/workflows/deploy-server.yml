@@ -168,6 +168,9 @@ jobs:
           SEMANTIC_SCHOLAR_API_KEY: ${{ secrets.SEMANTIC_SCHOLAR_API_KEY }}
           UNPAYWALL_EMAIL: ${{ secrets.UNPAYWALL_EMAIL }}
           SUPABASE_JWT_SECRET: ${{ secrets.SUPABASE_JWT_SECRET }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          EMAIL_FROM: ${{ vars.EMAIL_FROM }}
+          APP_URL: ${{ vars.APP_URL }}
           CORS_ORIGINS: ${{ vars.CORS_ORIGINS || '*' }}
           CORS_ORIGIN_REGEX: ${{ vars.CORS_ORIGIN_REGEX }}
           LLM_PROVIDER: ${{ vars.LLM_PROVIDER }}

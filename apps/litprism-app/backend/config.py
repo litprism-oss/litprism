@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     auth_disabled: bool = False
     # Comma-separated emails with unlimited credits (Session 16.3).
     admin_emails: str = ""
+    # Email when a long task finishes (Resend). Empty key = in-app notifications only.
+    resend_api_key: str = ""
+    email_from: str = ""
+    app_url: str = "https://www.litprism.org"
     # First non-anonymous login with this email claims all ownerless projects.
     bootstrap_owner_email: str = ""
 
