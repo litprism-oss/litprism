@@ -35,7 +35,13 @@ export function RunningTaskContent({ t, now }: { t: ActiveTaskOut; now?: Date })
       <span className="block text-sm font-semibold text-ink">{t.title}</span>
       <TaskBar percent={t.kind === 'batch_screening' ? null : taskPercent(t)} label={t.title} />
       {meta && <span className="block text-[13px] text-text-2">{meta}</span>}
-      {t.detail && <span className="block text-[13px] text-text-2">{t.detail}</span>}
+      {t.detail && (
+        <span
+          className={`block text-[13px] ${t.status === 'paused' ? 'text-uncertain-fg' : 'text-text-2'}`}
+        >
+          {t.detail}
+        </span>
+      )}
       {t.errors > 0 && (
         <span className="block text-[13px] text-destructive">
           {t.errors} {t.errors === 1 ? 'record' : 'records'} failed

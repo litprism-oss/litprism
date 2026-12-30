@@ -9,6 +9,7 @@ import { useScreeningResults } from '@/hooks/useScreeningResults'
 import { api } from '@/lib/api'
 import { runProgress } from '@/lib/progress'
 import { isWaitingOnGoogle } from '@/lib/batch'
+import { isDailyPause, pausedMessage } from '@/lib/quota'
 import { Banner } from '@/components/common/Banner'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { ProgressBar } from '@/components/common/ProgressBar'
@@ -47,6 +48,11 @@ function describe(run: ScreeningRunOut, done: number) {
         text: `${done.toLocaleString()} of ${run.total_articles.toLocaleString()} are done and kept. ${left.toLocaleString()} are waiting.`,
       }
     case 'paused':
+      if (run.paused_reason === 'daily_limit')
+        return {
+          title: 'Screening paused: daily AI limit',
+          text: `${done.toLocaleString()} of ${run.total_articles.toLocaleString()} are done and kept. ${left.toLocaleString()} are waiting.`,
+        }
       return {
         title: 'Screening paused',
         text: `${done.toLocaleString()} of ${run.total_articles.toLocaleString()} are done and kept. ${left.toLocaleString()} are waiting.`,
@@ -145,6 +151,7 @@ export function ScreeningProgress({ projectId, run, events, criteriaVersion }: P
   const waitingOnGoogle = isWaitingOnGoogle(run)
   const batchRun = run.mode === 'batch'
   const { title, text } = describe(run, done)
+  const dailyPause = isDailyPause(run)
   const paused = run.status === 'paused' || run.status === 'cancelled'
   const eta =
     run.status === 'running' && done > 0 && run.started_at && now > 0
@@ -176,7 +183,23 @@ export function ScreeningProgress({ projectId, run, events, criteriaVersion }: P
             )}
             {paused && (
               <Button className="min-h-11" onClick={() => resume.mutate()} disabled={resume.isPending}>
-                {resume.isPending ? 'Resuming…' : batchRun ? 'Screen the rest now' : 'Resume screening'}
+                {resume.isPending
+                  ? 'Resuming…'
+                  : dailyPause
+                    ? 'Try now'
+                    : batchRun
+                      ? 'Screen the rest now'
+                      : 'Resume screening'}
+              </Button>
+            )}
+            {dailyPause && (
+              <Button
+                variant="outline"
+                className="min-h-11"
+                onClick={() => cancel.mutate(run.id, { onError: (e) => toast.error(e.message) })}
+                disabled={cancel.isPending}
+              >
+                Cancel
               </Button>
             )}
             {run.status === 'failed' && (
@@ -217,6 +240,11 @@ export function ScreeningProgress({ projectId, run, events, criteriaVersion }: P
         <StatCard label="Failed" value={nFailed} tone={nFailed ? 'error' : 'default'} />
       </div>
 
+      {dailyPause && (
+        <Banner tone="warning" title="Paused by the AI's daily limit">
+          {pausedMessage(run.resume_at)} Everything screened so far is kept.
+        </Banner>
+      )}
       {stuck && (
         <Banner tone="warning" title="This is taking longer than usual">
           Nothing new for 2 minutes. Large batches can pause between updates. If it stays like this,

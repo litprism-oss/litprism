@@ -8,7 +8,7 @@ export function useBenchmarks() {
     queryFn: api.benchmarks.list,
     // Poll while any run is in progress.
     refetchInterval: (query) =>
-      query.state.data?.some((d) => ['pending', 'running'].includes(d.latest_run?.status ?? ''))
+      query.state.data?.some((d) => ['pending', 'running', 'paused'].includes(d.latest_run?.status ?? ''))
         ? 3000
         : false,
   })
@@ -32,5 +32,21 @@ export function useBenchmarkCompare(anyRunning: boolean) {
     queryFn: api.benchmarks.compare,
     // A finished run adds a row: keep the table fresh while one is in progress.
     refetchInterval: anyRunning ? 5000 : false,
+  })
+}
+
+export function useResumeBenchmark() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (runId: string) => api.benchmarks.resume(runId),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['benchmarks'] }),
+  })
+}
+
+export function useCancelBenchmark() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (runId: string) => api.benchmarks.cancel(runId),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['benchmarks'] }),
   })
 }

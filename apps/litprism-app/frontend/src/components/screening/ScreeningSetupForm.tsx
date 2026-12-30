@@ -7,7 +7,8 @@ import { useCriteria, useStaleCount } from '@/hooks/useCriteria'
 import { useArticles } from '@/hooks/useArticles'
 import { useStartScreening } from '@/hooks/useScreening'
 import { useProject } from '@/hooks/useProjects'
-import { useMe } from '@/hooks/useMe'
+import { useAiQuota, useMe } from '@/hooks/useMe'
+import { preRunWarning } from '@/lib/quota'
 import { RunModeChoice } from './RunModeChoice'
 import { SPOTCHECK_OPTIONS, recommendedSpotcheck } from '@/lib/spotcheck'
 import { api } from '@/lib/api'
@@ -54,6 +55,7 @@ export function ScreeningSetupForm({ projectId }: { projectId: string }) {
   const { data: stale } = useStaleCount(projectId)
   const { data: articlesPage } = useArticles(projectId, { page: 1, page_size: 50 })
   const startScreening = useStartScreening(projectId)
+  const { data: aiQuota } = useAiQuota()
   const [preview, setPreview] = useState<ScreeningPreviewResult[] | null>(null)
   const { data: project } = useProject(projectId)
   const recommended = recommendedSpotcheck(project?.review_type)
@@ -212,6 +214,11 @@ export function ScreeningSetupForm({ projectId }: { projectId: string }) {
             Unsure articles are kept for you.
           </li>
         </ul>
+        {runMode === 'live' && preRunWarning(toScreen, aiQuota?.daily_calls_left ?? null) && (
+          <p role="status" className="mt-3 text-[13px] text-uncertain-fg">
+            {preRunWarning(toScreen, aiQuota?.daily_calls_left ?? null)}
+          </p>
+        )}
         {startScreening.isError && (
           <p role="alert" className="mt-3 text-[13px] text-error-fg">
             {startScreening.error.message}. Nothing was started.
