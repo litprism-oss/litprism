@@ -24,6 +24,7 @@ docs/*.md
 !docs/litprism-feat-batch-screening.md
 !docs/litprism-feat-running-tasks.md
 !docs/litprism-fix-daily-quota.md
+!docs/litprism-fix-slow-model-runs.md
 
 # Environment variables
 .env
