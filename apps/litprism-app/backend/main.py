@@ -16,6 +16,7 @@ from api.projects import router as projects_router
 from api.screening import router as screening_router
 from api.search import router as search_router
 from api.search import ws_router as search_ws_router
+from api.tasks import router as tasks_router
 from api.upload import router as upload_router
 from config import settings
 from db.engine import AsyncSessionLocal, engine
@@ -55,6 +56,7 @@ app.add_middleware(CORSMiddleware, **settings.cors_kwargs)
 
 app.include_router(me_router)
 app.include_router(notifications_router)
+app.include_router(tasks_router)
 app.include_router(projects_router)
 app.include_router(criteria_router)
 app.include_router(search_router)

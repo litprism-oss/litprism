@@ -92,6 +92,26 @@ class NotificationSettingsOut(BaseModel):
     email_configured: bool
 
 
+class ActiveTaskOut(BaseModel):
+    """One long task that is running right now (the bell's "Running now" list)."""
+
+    kind: Literal["screening", "batch_screening", "benchmark", "fulltext", "search"]
+    project_id: str | None
+    project_name: str | None
+    title: str
+    done: int | None
+    total: int | None
+    errors: int
+    started_at: datetime | None
+    detail: str | None
+    link: str
+    run_id: str | None
+
+
+class ActiveTasksOut(BaseModel):
+    tasks: list[ActiveTaskOut]
+
+
 # ---------------------------------------------------------------------------
 # Search runs
 # ---------------------------------------------------------------------------
