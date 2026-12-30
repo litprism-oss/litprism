@@ -20,6 +20,7 @@ import { Skeleton } from '@/components/common/Skeleton'
 import { ProgressBar } from '@/components/common/ProgressBar'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { LeaveNote } from '@/components/common/LeaveNote'
 import { StrongerModelField } from '@/components/benchmarks/StrongerModelField'
 
 const pct = (v: number | null | undefined) => (v == null ? 'n/a' : `${(v * 100).toFixed(1)}%`)
@@ -89,6 +90,7 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
               ? 'Waiting for a worker…'
               : `Screening ${run.processed} of ${run.total}…`}
           </p>
+          <LeaveNote />
         </div>
       )}
 
