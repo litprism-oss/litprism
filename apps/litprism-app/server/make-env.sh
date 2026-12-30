@@ -40,6 +40,7 @@ emit CORS_ORIGINS "${CORS_ORIGINS:-*}"
 emit CELERY_BROKER_URL "redis://redis:6379/0"
 emit CELERY_RESULT_BACKEND "redis://redis:6379/0"
 emit LLM_MODEL "${LLM_MODEL:-}"
+emit LLM_ESCALATION_MODEL "${LLM_ESCALATION_MODEL:-}"
 emit SUPABASE_URL "${SUPABASE_URL:-}"
 [[ "${AUTH_DISABLED:-}" == "true" ]] && emit AUTH_DISABLED true
 emit ADMIN_EMAILS "${ADMIN_EMAILS:-}"

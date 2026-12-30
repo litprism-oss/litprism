@@ -236,3 +236,128 @@ async def test_compare_returns_latest_completed_run_per_strategy(client, db):
     rows = (await client.get("/benchmarks/compare")).json()
     got = {r["strategy"]: r["metrics"]["recall"] for r in rows}
     assert got == {"baseline": 0.90, "two-pass": 0.95}
+
+
+async def test_escalation_needs_a_different_stronger_model(client, db):
+    await seed_datasets(db)
+    slug = (await client.get("/benchmarks")).json()[0]["slug"]
+    with patch("api.benchmarks.run_benchmark.delay"):
+        missing = await client.post(f"/benchmarks/{slug}/run", json={"strategy": "escalate"})
+        same = await client.post(
+            f"/benchmarks/{slug}/run",
+            json={"strategy": "escalate", "model": "m1", "escalation_model": "m1"},
+        )
+        ok = await client.post(
+            f"/benchmarks/{slug}/run",
+            json={"strategy": "two-pass-escalate", "model": "m1", "escalation_model": " m2 "},
+        )
+        ignored = await client.post(
+            f"/benchmarks/{slug}/run", json={"strategy": "baseline", "escalation_model": "m2"}
+        )
+    assert missing.status_code == 422 and "stronger model" in missing.json()["detail"]
+    assert same.status_code == 422 and "different" in same.json()["detail"]
+    assert ok.status_code == 202, ok.text
+    body = ok.json()
+    assert body["escalation_model"] == "m2" and "stronger-model call" in body["escalation_note"]
+    assert ignored.status_code in (202, 409)  # 409 only because `ok` is still running
+
+
+async def test_escalation_default_model_comes_from_the_environment(client, db):
+    await seed_datasets(db)
+    listing = (await client.get("/benchmarks")).json()
+    assert listing[0]["default_escalation_model"] is None
+    with (
+        patch("api.benchmarks.settings.llm_escalation_model", "env-strong"),
+        patch("api.benchmarks.run_benchmark.delay"),
+    ):
+        assert (await client.get("/benchmarks")).json()[0]["default_escalation_model"] == (
+            "env-strong"
+        )
+        resp = await client.post(
+            f"/benchmarks/{listing[0]['slug']}/run", json={"strategy": "escalate", "model": "m1"}
+        )
+    assert resp.status_code == 202 and resp.json()["escalation_model"] == "env-strong"
+
+
+async def test_task_counts_escalated_records(db):
+    await seed_datasets(db)
+    ds = (await db.execute(select(BenchmarkDataset).limit(1))).scalar_one()
+    run = BenchmarkRun(
+        dataset_id=ds.id,
+        status="pending",
+        total=ds.record_count,
+        strategy="escalate",
+        escalation_model="strong",
+    )
+    db.add(run)
+    await db.commit()
+
+    async def fake_screen(articles, criteria, *, config):
+        from litprism.screen.strategies import StrategyRun
+
+        assert config.escalation_model == "strong"
+        out = [
+            ScreeningResult(
+                article_id=a.id,
+                decision="exclude",
+                confidence=0.9,
+                reasoning="x",
+                criteria_hits=[],
+                model_used="cheap → strong" if i % 2 else "cheap",
+                llm_provider="fake",
+                stage="abstract",
+                screened_at=datetime.now(UTC),
+                escalated=bool(i % 2),
+            )
+            for i, a in enumerate(articles)
+        ]
+        return StrategyRun(out, [])
+
+    strategy = MagicMock()
+    strategy.screen = fake_screen
+    screener = MagicMock()
+    screener.calls = 1
+    from tasks import benchmark as task
+
+    with (
+        patch("litprism.screen.screener.Screener.from_env", return_value=screener),
+        patch("litprism.screen.strategies.get_strategy", return_value=strategy),
+        patch("db.engine.AsyncSessionLocal", return_value=_Ctx(db)),
+    ):
+        await task._run(run.id)
+    await db.refresh(run)
+    assert run.status == "completed", run.error
+    assert run.escalated == 75 and run.model_used == "cheap"
+
+
+async def test_compare_separates_escalation_models_and_reports_share(client, db):
+    await seed_datasets(db)
+    ds = (await db.execute(select(BenchmarkDataset).limit(1))).scalar_one()
+    with_abstract = await db.scalar(
+        select(func.count())
+        .select_from(BenchmarkRecord)
+        .where(BenchmarkRecord.dataset_id == ds.id, BenchmarkRecord.abstract.is_not(None))
+    )
+
+    def mk(strategy, esc, n, when):
+        return BenchmarkRun(
+            dataset_id=ds.id,
+            status="completed",
+            strategy=strategy,
+            model_used="m1",
+            escalation_model=esc,
+            escalated=n,
+            metrics={"recall": 0.9, "work_saved": 0.5},
+            completed_at=datetime(2026, 12, when, tzinfo=UTC),
+        )
+
+    db.add_all(
+        [mk("baseline", None, None, 1), mk("escalate", "s1", 10, 2), mk("escalate", "s2", 20, 3)]
+    )
+    await db.commit()
+    rows = (await client.get("/benchmarks/compare")).json()
+    esc = {r["escalation_model"]: r for r in rows if r["strategy"] == "escalate"}
+    assert set(esc) == {"s1", "s2"} and esc["s1"]["escalated"] == 10
+    assert esc["s2"]["escalated_share"] == round(20 / with_abstract, 4)
+    base = next(r for r in rows if r["strategy"] == "baseline")
+    assert base["escalated"] is None and base["escalated_share"] is None

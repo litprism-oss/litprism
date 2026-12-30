@@ -9,6 +9,8 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     gemini_api_key: str = ""
     llm_model: str = "gpt-5.4-mini"
+    # Default stronger model for the benchmark escalation strategies ("" = none; ask per run).
+    llm_escalation_model: str = ""
     azure_api_key: str = ""
     azure_api_base: str = ""
     azure_api_version: str = "2024-02-01"

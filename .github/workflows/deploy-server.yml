@@ -172,6 +172,7 @@ jobs:
           CORS_ORIGIN_REGEX: ${{ vars.CORS_ORIGIN_REGEX }}
           LLM_PROVIDER: ${{ vars.LLM_PROVIDER }}
           LLM_MODEL: ${{ vars.LLM_MODEL }}
+          LLM_ESCALATION_MODEL: ${{ vars.LLM_ESCALATION_MODEL }}
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
           AUTH_DISABLED: ${{ vars.AUTH_DISABLED }}
           ADMIN_EMAILS: ${{ vars.ADMIN_EMAILS }}

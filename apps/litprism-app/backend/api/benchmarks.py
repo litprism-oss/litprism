@@ -1,11 +1,12 @@
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
+from config import settings
 from db.engine import get_db
 from db.models import BenchmarkDataset, BenchmarkRecord, BenchmarkRun
 from dependencies import CurrentUser, Member
 from fastapi import APIRouter, Depends, HTTPException, status
-from litprism.screen.strategies import get_strategy
+from litprism.screen.strategies import ESCALATION_STRATEGIES, get_strategy
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tasks.benchmark import run_benchmark
@@ -70,6 +71,7 @@ async def list_benchmarks(_: CurrentUser, db: DB) -> list[BenchmarkDatasetOut]:
                 record_count=ds.record_count,
                 relevant_count=ds.relevant_count,
                 records_with_abstract=with_abstract or 0,
+                default_escalation_model=settings.llm_escalation_model.strip() or None,
                 latest_run=BenchmarkRunOut.model_validate(latest) if latest else None,
             )
         )
@@ -88,11 +90,21 @@ async def compare_benchmarks(_: CurrentUser, db: DB) -> list[BenchmarkCompareRow
             .order_by(BenchmarkRun.completed_at.desc(), BenchmarkRun.created_at.desc())
         )
     ).all()
-    seen: set[tuple[str, str, str | None]] = set()
+    abstracts = {
+        ds_id: n
+        for ds_id, n in (
+            await db.execute(
+                select(BenchmarkRecord.dataset_id, func.count())
+                .where(BenchmarkRecord.abstract.is_not(None))
+                .group_by(BenchmarkRecord.dataset_id)
+            )
+        ).all()
+    }
+    seen: set[tuple[str, str, str | None, str | None]] = set()
     out: list[BenchmarkCompareRow] = []
     for run, ds in rows:  # newest first: the first row of each key is the latest run
         model = run.model_used or run.model
-        key = (ds.slug, run.strategy, model)
+        key = (ds.slug, run.strategy, model, run.escalation_model)
         if key in seen:
             continue
         seen.add(key)
@@ -110,9 +122,16 @@ async def compare_benchmarks(_: CurrentUser, db: DB) -> list[BenchmarkCompareRow
                 output_tokens=run.output_tokens,
                 duration_seconds=run.duration_seconds,
                 excluded_from_scoring=run.excluded_from_scoring,
+                escalation_model=run.escalation_model,
+                escalated=run.escalated,
+                escalated_share=(
+                    round(run.escalated / abstracts[ds.id], 4)
+                    if run.escalated is not None and abstracts.get(ds.id)
+                    else None
+                ),
             )
         )
-    out.sort(key=lambda r: (r.dataset_name, r.strategy, r.model or ""))
+    out.sort(key=lambda r: (r.dataset_name, r.strategy, r.model or "", r.escalation_model or ""))
     return out
 
 
@@ -125,6 +144,21 @@ async def start_benchmark(
     tier rate-limits quickly."""
     body = body or BenchmarkRunIn()
     strategy = get_strategy(body.strategy)
+    model = (body.model or "").strip() or None
+    escalation_model = None
+    if body.strategy in ESCALATION_STRATEGIES:
+        escalation_model = (
+            (body.escalation_model or "").strip() or settings.llm_escalation_model.strip() or None
+        )
+        if escalation_model is None:
+            raise HTTPException(
+                status_code=422, detail="Choose a stronger model to ask about unsure records."
+            )
+        if escalation_model == (model or settings.llm_model):
+            raise HTTPException(
+                status_code=422,
+                detail="The stronger model must be different from the model that screens first.",
+            )
     await _expire_stale(db)
     ds = (
         await db.execute(select(BenchmarkDataset).where(BenchmarkDataset.slug == slug))
@@ -151,7 +185,8 @@ async def start_benchmark(
         status="pending",
         total=ds.record_count,
         strategy=body.strategy,
-        model=(body.model or "").strip() or None,
+        model=model,
+        escalation_model=escalation_model,
     )
     db.add(run)
     await db.commit()
@@ -159,6 +194,8 @@ async def start_benchmark(
     run_benchmark.delay(run.id)
     out = BenchmarkRunOut.model_validate(run)
     out.estimated_calls = (with_abstract or 0) * strategy.calls_per_record
+    if escalation_model:
+        out.escalation_note = "plus one stronger-model call per unsure record (often 10–30 %)"
     return out
 
 
