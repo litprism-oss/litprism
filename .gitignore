@@ -22,6 +22,7 @@ docs/*.md
 !docs/litprism-feat-screening-escalation.md
 !docs/litprism-feat-notifications.md
 !docs/litprism-feat-batch-screening.md
+!docs/litprism-feat-running-tasks.md
 
 # Environment variables
 .env

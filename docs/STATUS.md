@@ -72,6 +72,7 @@ The canonical product spec is `docs/litprism-spec-v7.md` (local only).
 | feat/screening-escalation | — | Benchmark strategies that send unsure records (uncertain, low-confidence excludes, two-pass disagreements) to a stronger model; compare table column | ✅ Built (PR #113) |
 | feat/notifications | — | In-app bell and email (Resend) when screening, full text or benchmark tasks finish; notification settings; live status kept | ✅ Built (PR #114) |
 | feat/batch-screening | — | Batch mode with Gemini Batch API (cheaper, within 24 h): submit, 5-min poller, live second pass for failures, status card, cancel, notify on done | ✅ Built (PR #115) |
+| feat/running-tasks | — | "Running now" in the notification bell: every running task across reviews (screening, batch, benchmark, full text, search) with progress, ETA and status; ring on the bell | ⏳ |
 ---
 
 
@@ -126,3 +127,4 @@ Read only the current session's doc; older ones describe superseded states.
 | feat/screening-escalation | `docs/litprism-feat-screening-escalation.md` | `feat/screening-escalation` |
 | feat/notifications | `docs/litprism-feat-notifications.md` | `feat/notifications` |
 | feat/batch-screening | `docs/litprism-feat-batch-screening.md` | `feat/batch-screening` |
+| feat/running-tasks | `docs/litprism-feat-running-tasks.md` | `feat/running-tasks` |
