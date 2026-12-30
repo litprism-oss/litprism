@@ -44,6 +44,12 @@ class User(Base):
     last_seen_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    # Where task-finished emails go (None = `email`), and when to send them:
+    # "long" (tasks over 5 minutes and every batch task), "all" or "off".
+    notify_email: Mapped[str | None] = mapped_column(String, nullable=True)
+    email_notifications: Mapped[str] = mapped_column(
+        String, nullable=False, default="long", server_default="long"
+    )
 
 
 class Project(Base):
@@ -494,3 +500,31 @@ class BenchmarkRun(Base):
     # Escalation strategies: the stronger model, and how many records were sent to it.
     escalation_model: Mapped[str | None] = mapped_column(String, nullable=True)
     escalated: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class Notification(Base):
+    """In-app notice that a long task finished. `dedupe_key` makes each event once per user."""
+
+    __tablename__ = "notifications"
+    __table_args__ = (
+        UniqueConstraint("user_id", "dedupe_key", name="uq_notifications_user_dedupe"),
+        Index("ix_notifications_user_created", "user_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    project_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("projects.id", ondelete="CASCADE"), nullable=True
+    )
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    link: Mapped[str] = mapped_column(String, nullable=False, default="/")
+    dedupe_key: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    emailed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

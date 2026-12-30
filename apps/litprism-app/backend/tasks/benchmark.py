@@ -20,6 +20,7 @@ async def _run(run_id: str) -> None:
     from services.benchmarks import CHUNK, as_article, score
     from sqlalchemy import select
 
+    ds = None
     async with AsyncSessionLocal() as db:
         run = await db.get(BenchmarkRun, run_id)
         if run is None or run.status not in ("pending", "running"):
@@ -87,3 +88,31 @@ async def _run(run_id: str) -> None:
             run.error = (str(exc) or repr(exc))[:500]
         run.completed_at = datetime.now(UTC)
         await db.commit()
+        await _notify_done(db, run, ds)
+
+
+async def _notify_done(db, run, ds) -> None:
+    from services import notifications
+
+    if not run.owner_id:
+        return
+    name = ds.name if ds else "Benchmark"
+    if run.status == "completed":
+        title = f"Benchmark finished: {name} · {run.strategy}"
+        recall = (run.metrics or {}).get("recall")
+        body = f"Recall {recall:.0%}. " if isinstance(recall, int | float) else ""
+        body += f"Took {notifications.took(run.duration_seconds)}."
+    else:
+        title = f"Benchmark failed: {name} · {run.strategy}"
+        body = run.error or "The run stopped with an error."
+    await notifications.notify(
+        db,
+        user_ids=[run.owner_id],
+        project_id=None,
+        kind=notifications.BENCHMARK_DONE,
+        title=title,
+        body=body,
+        link="/benchmarks",
+        duration_seconds=run.duration_seconds,
+        dedupe_id=run.id,
+    )

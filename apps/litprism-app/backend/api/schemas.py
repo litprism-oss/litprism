@@ -60,6 +60,36 @@ class MeOut(BaseModel):
     is_admin: bool
 
 
+class NotificationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    project_id: str | None
+    kind: str
+    title: str
+    body: str
+    link: str
+    created_at: datetime
+    read_at: datetime | None
+
+
+class NotificationListOut(BaseModel):
+    items: list[NotificationOut]
+    unread_count: int
+
+
+class NotificationSettingsIn(BaseModel):
+    notify_email: str | None = None
+    email_notifications: Literal["long", "all", "off"] = "long"
+
+
+class NotificationSettingsOut(BaseModel):
+    notify_email: str | None
+    account_email: str | None
+    email_notifications: Literal["long", "all", "off"]
+    email_configured: bool
+
+
 # ---------------------------------------------------------------------------
 # Search runs
 # ---------------------------------------------------------------------------

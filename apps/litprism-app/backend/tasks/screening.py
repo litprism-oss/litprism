@@ -80,6 +80,7 @@ async def _dispatch_unscreened(screening_run_id: str) -> None:
             await _assign_spotcheck(db, run)
             await _publish_complete(db, run)
             await _record_finished(db, run)
+            await _notify_finished(db, screening_run_id)
             return
 
         now = datetime.now(UTC)
@@ -512,6 +513,68 @@ async def _record_finished(db: AsyncSession, run) -> None:
         await db.rollback()  # leave the session usable for whatever runs next
 
 
+async def _notify_finished(db: AsyncSession, run_id: str) -> None:
+    """Tell the project owner the run finished (or stopped with errors). Never raises; once
+    per run, however many chunks or re-dispatched tasks get here."""
+    try:
+        from db.models import Project, ScreeningResult, ScreeningRun
+        from services import notifications
+        from sqlalchemy import func, select
+
+        run = await db.get(ScreeningRun, run_id)
+        await db.refresh(run)
+        project = await db.get(Project, run.project_id)
+        rows = (
+            await db.execute(
+                select(ScreeningResult.decision, func.count())
+                .where(ScreeningResult.screening_run_id == run_id)
+                .group_by(ScreeningResult.decision)
+            )
+        ).all()
+        counts = {decision: count for decision, count in rows}
+        errors = run.error_count or 0
+        stage = "Full-text" if run.stage == "fulltext" else "Abstract"
+        name = project.name if project else "your review"
+        seconds = None
+        if run.completed_at and (run.started_at or run.created_at):
+            seconds = (run.completed_at - (run.started_at or run.created_at)).total_seconds()
+        link = f"/projects/{run.project_id}/" + (
+            "fulltext" if run.stage == "fulltext" else "screening"
+        )
+        if errors:
+            kind = notifications.SCREENING_FAILED
+            title = f"Screening stopped: {errors} records need a retry"
+        else:
+            kind = notifications.SCREENING_DONE
+            title = f"{stage} screening finished: {name}"
+        parts = [
+            f"{counts.get(d, 0)} {label}"
+            for d, label in (
+                ("include", "included"),
+                ("exclude", "excluded"),
+                ("uncertain", "unsure"),
+            )
+        ]
+        if errors:
+            parts.append(f"{errors} errors")
+        body = f"{', '.join(parts)}. Took {notifications.took(seconds)}."
+        recipients = await notifications.project_recipients(db, run.project_id)
+        await notifications.notify(
+            db,
+            user_ids=recipients,
+            project_id=run.project_id,
+            kind=kind,
+            title=title,
+            body=body,
+            link=link,
+            duration_seconds=seconds,
+            dedupe_id=run_id,
+        )
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not notify about run %s", run_id, exc_info=True)
+        await db.rollback()
+
+
 async def _publish_complete(db: AsyncSession, run) -> None:
     """Announce a finished run with its decision counts. Never fails the task: the run is
     already marked completed, and a retry would only repeat the work."""
@@ -578,6 +641,7 @@ async def _maybe_complete_run(
         # Tell the browser first: the activity log is secondary and must never hold it back.
         await _publish_complete(db, run)
         await _record_finished(db, run)
+        await _notify_finished(db, run_id)
 
 
 # ~15k tokens; keeps a single paper from blowing the model's context window.
