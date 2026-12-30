@@ -27,7 +27,16 @@ from litprism.screen.prompts import CRITERIA_PROMPT_VERSION, build_criteria_prom
 from litprism.screen.screener import Screener
 from pydantic import BaseModel, Field
 
-STRATEGY_NAMES = ("baseline", "two-pass", "per-criterion", "few-shot")
+STRATEGY_NAMES = (
+    "baseline",
+    "two-pass",
+    "per-criterion",
+    "few-shot",
+    "escalate",
+    "two-pass-escalate",
+)
+ESCALATION_STRATEGIES = ("escalate", "two-pass-escalate")
+ESCALATE_EXCLUDE_BELOW = 0.6  # a confident exclude is trusted; a shaky one is asked again
 FEW_SHOT_PER_CLASS = 3  # up to 3 included and 3 excluded examples
 
 
@@ -48,6 +57,8 @@ class StrategyConfig:
     # All records of the dataset when screening runs in chunks, so few-shot picks its examples
     # from the whole set and not from the chunk at hand. None = the articles passed in.
     pool: list[ScreenableArticle] | None = None
+    # The stronger model that re-asks unsure records (escalation strategies only).
+    escalation_model: str | None = None
 
 
 class Strategy(Protocol):
@@ -276,8 +287,102 @@ class FewShot:
         return StrategyRun(results, errors, excluded_ids=held_out)
 
 
+# --- escalation ---------------------------------------------------------------------------
+
+
+def needs_escalation(result: ScreeningResult) -> bool:
+    """Unsure answers go to the stronger model; includes never do (a person reads them)."""
+    if result.decision == "uncertain":
+        return True
+    return result.decision == "exclude" and result.confidence < ESCALATE_EXCLUDE_BELOW
+
+
+async def _escalate(
+    article, criteria, config: StrategyConfig, first: ScreeningResult, escalator: Screener
+) -> ScreeningResult:
+    before = escalator.calls
+    try:
+        second = await escalator._screen_one(article, criteria, config.stage, seed=config.seed)  # noqa: SLF001
+    finally:
+        config.screener.calls += escalator.calls - before
+    note = (
+        f"Checked again by {second.model_used} (first answer: {first.decision}, "
+        f"confidence {first.confidence:g})."
+    )
+    return second.model_copy(
+        update={
+            "model_used": f"{first.model_used} → {second.model_used}",
+            "reasoning": f"{note} {second.reasoning}",
+            "escalated": True,
+        }
+    )
+
+
+class _EscalatingStrategy:
+    name = ""
+    calls_per_record = 1
+
+    async def _first(self, article, criteria, config) -> ScreeningResult:
+        raise NotImplementedError
+
+    async def screen(self, articles, criteria, *, config):
+        s = config.screener
+        target = (config.escalation_model or "").strip()
+        if not target:
+            raise ValueError("An escalation model is required for this strategy")
+        if target == _model_used(s):
+            raise ValueError("The escalation model must differ from the run model")
+        escalator = s.derive(target)
+
+        async def one(article):
+            first = await self._first(article, criteria, config)
+            if article.abstract is None or not self._wants(first):
+                return first
+            return await _escalate(article, criteria, config, first, escalator)
+
+        results, errors = await _gather([one(a) for a in articles])
+        return StrategyRun(results, errors)
+
+    def _wants(self, first: ScreeningResult) -> bool:
+        return needs_escalation(first)
+
+
+class Escalate(_EscalatingStrategy):
+    name = "escalate"
+    calls_per_record = 1
+
+    async def _first(self, article, criteria, config):
+        return await config.screener._screen_one(  # noqa: SLF001
+            article, criteria, config.stage, seed=config.seed
+        )
+
+
+class TwoPassEscalate(_EscalatingStrategy):
+    name = "two-pass-escalate"
+    calls_per_record = 2
+
+    async def _first(self, article, criteria, config):
+        s = config.screener
+        if article.abstract is None:
+            return await s._screen_one(article, criteria, config.stage)  # noqa: SLF001
+        a, b = await asyncio.gather(
+            s._screen_one(article, criteria, config.stage, seed=config.seed),  # noqa: SLF001
+            s._screen_one(article, criteria, config.stage, seed=config.seed + 1),  # noqa: SLF001
+        )
+        # A disagreement becomes `uncertain`, which the escalation rule then catches.
+        return combine_two_passes(a, b)
+
+
 _STRATEGIES: dict[str, Strategy] = {
-    s.name: s for s in (Baseline(), TwoPass(), PerCriterion(), FewShot())
+    s.name: s
+    for s in (
+        Baseline(),
+        TwoPass(),
+        PerCriterion(),
+        FewShot(),
+        Escalate(),
+        TwoPassEscalate(),
+    )
 }
 
 

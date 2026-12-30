@@ -51,6 +51,13 @@ class Screener:
         """Screen with another model (Azure: deployment) of the same provider; None keeps it."""
         self._config = with_model(self._config, model)
 
+    def derive(self, model: str) -> "Screener":
+        """A screener for another model of the same provider that shares this one's concurrency
+        limit (so escalation calls obey the same semaphore rules)."""
+        child = Screener(with_model(self._config, model))
+        child._sem = self._sem  # noqa: SLF001
+        return child
+
     async def _ask(
         self, prompt: str, seed: int | None = None, model: type[BaseModel] = _LLMResponse
     ):
