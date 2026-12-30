@@ -14,6 +14,7 @@ from litprism.screen.grounding import (
 )
 from litprism.screen.llm import (
     AzureOpenAIConfig,
+    DailyQuotaExceeded,
     LLMConfig,
     call_budget,
     call_llm,
@@ -150,6 +151,8 @@ class Screener:
                 prompt = build_prompt(article, criteria, stage, examples)
                 llm_response = await self._ask(prompt, seed)
                 return result_from_response(self._config, article, stage, llm_response, seed)
+            except DailyQuotaExceeded:
+                raise
             except Exception as exc:
                 raise ScreeningError(article_id=article.id, cause=exc) from exc
 
@@ -167,6 +170,9 @@ class Screener:
         """
         tasks = [self._screen_one(a, criteria, stage) for a in articles]
         outcomes = await asyncio.gather(*tasks, return_exceptions=True)
+        for outcome in outcomes:
+            if isinstance(outcome, DailyQuotaExceeded):
+                raise outcome
         results = [o for o in outcomes if isinstance(o, ScreeningResult)]
         errors = [o for o in outcomes if isinstance(o, ScreeningError)]
         return results, errors

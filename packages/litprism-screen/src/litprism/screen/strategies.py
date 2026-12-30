@@ -16,7 +16,13 @@ from typing import Literal, Protocol
 
 from litprism.screen.criteria import Criteria
 from litprism.screen.exceptions import ScreeningError
-from litprism.screen.llm import SEED, AzureOpenAIConfig, effective_seed, sampling_settings
+from litprism.screen.llm import (
+    SEED,
+    AzureOpenAIConfig,
+    DailyQuotaExceeded,
+    effective_seed,
+    sampling_settings,
+)
 from litprism.screen.models import (
     CriteriaAssessment,
     CriteriaHit,
@@ -244,6 +250,8 @@ class PerCriterion:
                         seed=effective_seed(s._config, config.seed),  # noqa: SLF001
                         screened_at=datetime.now(UTC),
                     )
+                except DailyQuotaExceeded:
+                    raise
                 except Exception as exc:
                     raise ScreeningError(article_id=article.id, cause=exc) from exc
 

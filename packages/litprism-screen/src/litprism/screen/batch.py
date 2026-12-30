@@ -17,6 +17,7 @@ from litprism.screen.exceptions import ScreeningError
 from litprism.screen.grounding import _extract_json, _LLMResponse
 from litprism.screen.llm import (
     SEED,
+    DailyQuotaExceeded,
     GeminiConfig,
     LLMConfig,
     effective_seed,
@@ -345,6 +346,8 @@ def parse(
                         )
                     )
             results.append(combine_two_passes(*parsed) if strategy == "two-pass" else parsed[0])
+        except DailyQuotaExceeded:
+            raise
         except Exception as exc:  # noqa: BLE001 - isolate every record
             errors.append(ScreeningError(article_id=article_id, cause=exc))
     return results, errors

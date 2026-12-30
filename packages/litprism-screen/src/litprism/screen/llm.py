@@ -1,12 +1,16 @@
 """LLM provider configuration and low-level call wrapper."""
 
 import asyncio
+import contextlib
 import os
 import random
 import re
+from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 import litellm
 from pydantic import BaseModel
@@ -63,6 +67,18 @@ class Usage:
 # Set by a caller that wants token totals (benchmark runs). The object is shared by every
 # call made in that context, including concurrent ones.
 usage_sink: ContextVar[Usage | None] = ContextVar("usage_sink", default=None)
+
+
+# Called with the model name for every request sent to the provider (a caller that counts calls
+# per day sets this; it must never raise).
+call_observer: Callable[[str], None] | None = None
+
+
+def _observe_call(model: object) -> None:
+    if call_observer is None:
+        return
+    with contextlib.suppress(Exception):  # counting must not break a call
+        call_observer(str(model or ""))
 
 
 def _record_usage(response: object) -> None:
@@ -195,6 +211,44 @@ def is_transient(exc: BaseException) -> bool:
     return any(marker in text for marker in _TRANSIENT_TEXT)
 
 
+class DailyQuotaExceeded(Exception):
+    """The provider's daily request limit is used up; retrying today is pointless."""
+
+    def __init__(self, resume_at: datetime, model: str | None = None, message: str = "") -> None:
+        self.resume_at = resume_at
+        self.model = model
+        super().__init__(message or f"Daily AI quota reached; resumes at {resume_at.isoformat()}")
+
+
+_LONG_HINT_SECONDS = 600.0
+_RESUME_MARGIN = timedelta(minutes=2)
+_PACIFIC = ZoneInfo("America/Los_Angeles")
+
+
+def is_daily_quota(exc: BaseException) -> bool:
+    """True for a rate-limit error that is the per-day quota (or asks for a very long wait)."""
+    if isinstance(exc, DailyQuotaExceeded):
+        return True
+    if not is_transient(exc):
+        return False
+    text = str(exc)
+    if "perday" in text.lower():
+        return True
+    hint = _retry_hint_seconds(exc)
+    return hint is not None and hint > _LONG_HINT_SECONDS
+
+
+def daily_resume_at(exc: BaseException, now: datetime | None = None) -> datetime:
+    """When to try again (UTC): the retry hint + 2 min, else next Pacific midnight + 2 min."""
+    now = now or datetime.now(UTC)
+    hint = _retry_hint_seconds(exc)
+    if hint is not None:
+        return now + timedelta(seconds=hint) + _RESUME_MARGIN
+    local = now.astimezone(_PACIFIC)
+    midnight = (local + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return midnight.astimezone(UTC) + _RESUME_MARGIN
+
+
 def _retry_hint_seconds(exc: BaseException) -> float | None:
     """Seconds the provider asked us to wait, if the error says so."""
     match = _RETRY_HINT.search(str(exc))
@@ -243,14 +297,22 @@ def call_budget(config: LLMConfig) -> float:
 
 
 @retry(
-    retry=retry_if_exception(is_transient),
+    retry=retry_if_exception(lambda e: is_transient(e) and not is_daily_quota(e)),
     wait=_wait_before_retry,
     stop=stop_after_attempt(_RETRY_ATTEMPTS),
     sleep=_sleep,
     reraise=True,
 )
 async def _call_with_retry(kwargs: dict, timeout: float) -> str:
-    response = await asyncio.wait_for(litellm.acompletion(**kwargs), timeout=timeout)
+    _observe_call(kwargs.get("model"))
+    try:
+        response = await asyncio.wait_for(litellm.acompletion(**kwargs), timeout=timeout)
+    except Exception as exc:
+        if is_daily_quota(exc) and not isinstance(exc, DailyQuotaExceeded):
+            raise DailyQuotaExceeded(
+                daily_resume_at(exc), str(kwargs.get("model") or ""), str(exc)
+            ) from exc
+        raise
     _record_usage(response)
     content = response.choices[0].message.content
     if content is None:
