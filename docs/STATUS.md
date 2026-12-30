@@ -71,7 +71,7 @@ The canonical product spec is `docs/litprism-spec-v7.md` (local only).
 | feat/screening-variants | — | Compare screening strategies on the benchmarks (baseline, two-pass, per-criterion, few-shot; any model): strategy runs, compare table, workflow report; reviews unchanged | ✅ Built (PR #112) |
 | feat/screening-escalation | — | Benchmark strategies that send unsure records (uncertain, low-confidence excludes, two-pass disagreements) to a stronger model; compare table column | ✅ Built (PR #113) |
 | feat/notifications | — | In-app bell and email (Resend) when screening, full text or benchmark tasks finish; notification settings; live status kept | ✅ Built (PR #114) |
-| feat/batch-screening | — | Batch mode with Gemini Batch API (cheaper, within 24 h): submit, 5-min poller, live second pass for failures, status card, cancel, notify on done | 🚧 Building (started 2026-12-30 10:27Z) |
+| feat/batch-screening | — | Batch mode with Gemini Batch API (cheaper, within 24 h): submit, 5-min poller, live second pass for failures, status card, cancel, notify on done | ✅ Built (PR #115) |
 ---
 
 
