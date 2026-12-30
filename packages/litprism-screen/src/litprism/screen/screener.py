@@ -31,6 +31,36 @@ from pydantic import BaseModel
 _MAX_ATTEMPTS = 2
 
 
+def model_name(config: LLMConfig) -> str:
+    """The model (Azure: deployment) that answers; the identifier stored with each result."""
+    return config.azure_deployment if isinstance(config, AzureOpenAIConfig) else config.model
+
+
+def result_from_response(
+    config: LLMConfig,
+    article: ScreenableArticle,
+    stage: Literal["abstract", "fulltext"],
+    response: _LLMResponse,
+    seed: int | None = None,
+) -> ScreeningResult:
+    """Ground a parsed model reply against the article and build the result. Shared by live
+    screening and the batch path, so both decide identically."""
+    hits = validate_and_build(response, article.title, article.abstract or "")
+    return ScreeningResult(
+        article_id=article.id,
+        decision=derive_decision(hits),
+        confidence=response.confidence,
+        reasoning=response.reasoning,
+        criteria_hits=hits,
+        stage=stage,
+        model_used=model_name(config),
+        llm_provider=config.provider,
+        temperature=sampling_settings(config)[0],
+        seed=effective_seed(config, seed),
+        screened_at=datetime.now(UTC),
+    )
+
+
 class Screener:
     def __init__(self, llm_config: LLMConfig, concurrency: int = 10) -> None:
         self._config = llm_config
@@ -115,26 +145,11 @@ class Screener:
                 human_override=False,
             )
 
-        temperature = sampling_settings(self._config)[0]
         async with self._sem:
             try:
                 prompt = build_prompt(article, criteria, stage, examples)
                 llm_response = await self._ask(prompt, seed)
-                hits = validate_and_build(llm_response, article.title, article.abstract)
-                decision = derive_decision(hits)
-                return ScreeningResult(
-                    article_id=article.id,
-                    decision=decision,
-                    confidence=llm_response.confidence,
-                    reasoning=llm_response.reasoning,
-                    criteria_hits=hits,
-                    stage=stage,
-                    model_used=model_used,
-                    llm_provider=self._config.provider,
-                    temperature=temperature,
-                    seed=effective_seed(self._config, seed),
-                    screened_at=datetime.now(UTC),
-                )
+                return result_from_response(self._config, article, stage, llm_response, seed)
             except Exception as exc:
                 raise ScreeningError(article_id=article.id, cause=exc) from exc
 

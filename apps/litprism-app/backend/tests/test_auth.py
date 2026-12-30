@@ -178,6 +178,7 @@ async def test_valid_token_returns_profile(raw_client):
         "avatar_url": "https://a/x.png",
         "is_anonymous": False,
         "is_admin": False,
+        "batch_supported": False,
     }
 
 

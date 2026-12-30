@@ -48,6 +48,8 @@ export interface MeOut {
   avatar_url: string | null
   is_anonymous: boolean
   is_admin: boolean
+  /** The configured screening model can run as a batch (Gemini only). */
+  batch_supported: boolean
 }
 
 export interface ProjectOut {
@@ -278,6 +280,15 @@ export interface StaleCountOut {
   total_articles: number
 }
 
+/** One Google batch job of a batch run. */
+export interface BatchJobOut {
+  name: string
+  state: 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'expired'
+  request_count: number
+}
+
+export type RunMode = 'live' | 'batch'
+
 export interface ScreeningRunOut {
   id: string
   project_id: string
@@ -294,6 +305,13 @@ export interface ScreeningRunOut {
   spotcheck_rate: number | null
   spotcheck_min: number | null
   auto_retry_pending: boolean
+  mode: RunMode
+  batch_jobs: BatchJobOut[] | null
+  batch_submitted_at: string | null
+  batch_checked_at: string | null
+  /** A batch run still waiting on Google (not the per-record progress bar). */
+  batch_waiting: boolean
+  batch_error: string | null
   started_at: string | null
   completed_at: string | null
   resumed_at: string | null
@@ -324,6 +342,8 @@ export interface ScreeningRunCreate {
   /** Share of the model's excludes a human will check. Omit for the review type's default; 0 = off. */
   spotcheck_rate?: number
   spotcheck_min?: number
+  /** 'batch' = Google's Batch API: cheaper, results within 24 hours (Gemini only). */
+  mode?: RunMode
 }
 
 export type SpotcheckVerdict = 'confirmed' | 'overturned'
@@ -516,6 +536,10 @@ export interface BenchmarkRunOut {
   escalation_model: string | null
   escalated: number | null
   escalation_note: string | null
+  mode: RunMode
+  batch_jobs: BatchJobOut[] | null
+  batch_submitted_at: string | null
+  batch_checked_at: string | null
 }
 
 export type BenchmarkStrategy =
@@ -530,6 +554,7 @@ export interface BenchmarkRunIn {
   strategy: BenchmarkStrategy
   model: string | null
   escalation_model: string | null
+  mode?: RunMode
 }
 
 export interface BenchmarkCompareRow {

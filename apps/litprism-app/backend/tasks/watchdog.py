@@ -53,6 +53,9 @@ async def _run_watchdog() -> None:
         ).all()
 
         for run in running_runs:
+            # Batch runs wait on Google for hours; the poller drives them, not the watchdog.
+            if run.mode == "batch":
+                continue
             # Only act if the run has been running long enough to be genuinely stuck
             anchor = run.resumed_at or run.started_at or run.created_at
             age_seconds = (datetime.now(UTC) - anchor.replace(tzinfo=UTC)).total_seconds()

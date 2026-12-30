@@ -13,7 +13,9 @@ import {
   sentToStronger,
   strategyName,
 } from '@/lib/benchmarkCompare'
-import type { BenchmarkDatasetOut, BenchmarkStrategy } from '@/lib/types'
+import type { BenchmarkDatasetOut, BenchmarkStrategy, RunMode } from '@/lib/types'
+import { useMe } from '@/hooks/useMe'
+import { RunModeChoice } from '@/components/screening/RunModeChoice'
 import { PageHeader } from '@/components/common/PageHeader'
 import { Banner } from '@/components/common/Banner'
 import { Skeleton } from '@/components/common/Skeleton'
@@ -40,6 +42,8 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
   const [strategy, setStrategy] = useState<BenchmarkStrategy>('baseline')
   const [model, setModel] = useState('')
   const [stronger, setStronger] = useState('')
+  const { data: me } = useMe()
+  const [mode, setMode] = useState<RunMode>('live')
   const info = STRATEGIES.find((s) => s.value === strategy)!
   const calls = estimatedCalls(ds.records_with_abstract, strategy)
   const escalating = isEscalation(strategy)
@@ -79,7 +83,18 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
         </ul>
       </details>
 
-      {running && run && (
+      {running && run?.mode === 'batch' && (
+        <div>
+          <p className="text-[13px] text-text-2" role="status">
+            {run.batch_submitted_at
+              ? `Sent to Google's batch service · submitted ${new Date(run.batch_submitted_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}${run.batch_checked_at ? ` · last checked ${new Date(run.batch_checked_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} (every 5 minutes)` : ''}. Usually a few hours, at most 24 hours.`
+              : 'Sending your records to Google…'}
+          </p>
+          <LeaveNote />
+        </div>
+      )}
+
+      {running && run && run.mode !== 'batch' && (
         <div>
           <ProgressBar
             value={run.total ? (run.processed / run.total) * 100 : 0}
@@ -186,6 +201,14 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
         />
       </div>
 
+      <RunModeChoice
+        value={mode}
+        onChange={setMode}
+        supported={me?.batch_supported ?? false}
+        unavailableReason={escalating ? 'Strategies that ask a stronger model run now, not as a batch.' : undefined}
+        disabled={running}
+      />
+
       <Button
         className="min-h-11"
         onClick={() =>
@@ -195,6 +218,7 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
               strategy,
               model: model.trim() || null,
               escalation_model: escalating ? strongerModel || null : null,
+              mode: me?.batch_supported && !escalating ? mode : 'live',
             },
             { onError: (e) => toast.error(e.message) },
           )

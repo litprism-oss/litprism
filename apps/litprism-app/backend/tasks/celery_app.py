@@ -12,6 +12,7 @@ celery_app = Celery(
         "tasks.watchdog",
         "tasks.benchmark",
         "tasks.notifications",
+        "tasks.batch",
     ],
 )
 celery_app.conf.task_serializer = "json"
@@ -21,5 +22,9 @@ celery_app.conf.beat_schedule = {
     "watchdog-every-3-minutes": {
         "task": "tasks.watchdog.watchdog",
         "schedule": 180.0,
+    },
+    "poll-batches-every-5-minutes": {
+        "task": "tasks.batch.poll_batches",
+        "schedule": 300.0,
     },
 }

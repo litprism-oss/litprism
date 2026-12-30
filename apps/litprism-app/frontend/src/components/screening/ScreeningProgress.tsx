@@ -8,6 +8,7 @@ import { useCancelScreening, useStartScreening } from '@/hooks/useScreening'
 import { useScreeningResults } from '@/hooks/useScreeningResults'
 import { api } from '@/lib/api'
 import { runProgress } from '@/lib/progress'
+import { isWaitingOnGoogle } from '@/lib/batch'
 import { Banner } from '@/components/common/Banner'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { ProgressBar } from '@/components/common/ProgressBar'
@@ -15,6 +16,7 @@ import { StatCard } from '@/components/common/StatCard'
 import { Button } from '@/components/ui/button'
 import { DecisionBadge } from './DecisionBadge'
 import { LeaveNote } from '@/components/common/LeaveNote'
+import { BatchStatusCard } from './BatchStatusCard'
 
 interface Props {
   projectId: string
@@ -34,13 +36,27 @@ function describe(run: ScreeningRunOut, done: number) {
         title: 'Screening in progress',
         text: 'You can leave this page. Decisions are saved as they are made.',
       }
-    case 'paused':
     case 'cancelled':
+      if (run.mode === 'batch')
+        return {
+          title: 'Batch cancelled',
+          text: `${done.toLocaleString()} of ${run.total_articles.toLocaleString()} are done and kept. ${left.toLocaleString()} have no decision yet; screen them now if you like.`,
+        }
+      return {
+        title: 'Screening paused',
+        text: `${done.toLocaleString()} of ${run.total_articles.toLocaleString()} are done and kept. ${left.toLocaleString()} are waiting.`,
+      }
+    case 'paused':
       return {
         title: 'Screening paused',
         text: `${done.toLocaleString()} of ${run.total_articles.toLocaleString()} are done and kept. ${left.toLocaleString()} are waiting.`,
       }
     case 'failed':
+      if (run.mode === 'batch')
+        return {
+          title: 'The batch could not start',
+          text: run.batch_error ?? "Google's batch service did not take the request. Nothing was lost; screen normally instead.",
+        }
       return {
         title: 'Screening stopped with an error',
         text: `${done.toLocaleString()} decisions were saved. Nothing was lost; you can try again.`,
@@ -126,6 +142,8 @@ export function ScreeningProgress({ projectId, run, events, criteriaVersion }: P
     return () => clearInterval(tick)
   }, [run.status])
 
+  const waitingOnGoogle = isWaitingOnGoogle(run)
+  const batchRun = run.mode === 'batch'
   const { title, text } = describe(run, done)
   const paused = run.status === 'paused' || run.status === 'cancelled'
   const eta =
@@ -135,31 +153,35 @@ export function ScreeningProgress({ projectId, run, events, criteriaVersion }: P
 
   return (
     <div className="space-y-4">
-      <section className="rounded-xl border border-line bg-surface p-5" aria-labelledby="run-h">
+      {waitingOnGoogle && <BatchStatusCard projectId={projectId} run={run} />}
+      <section
+        className={`rounded-xl border border-line bg-surface p-5 ${waitingOnGoogle ? 'hidden' : ''}`}
+        aria-labelledby="run-h"
+      >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 id="run-h" className="text-lg font-semibold text-ink">{title}</h2>
             <p className="text-[13px] text-text-2" role="status">{text}</p>
-            {run.status === 'running' && <LeaveNote />}
+            {run.status === 'running' && !batchRun && <LeaveNote />}
             <p className="mt-1 text-xs text-text-3">
               {run.stage === 'abstract' ? 'Abstracts' : 'Full text'}
               {criteriaVersion != null && ` · criteria version ${criteriaVersion}`}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            {active && (
+            {active && !batchRun && (
               <Button variant="outline" className="min-h-11" onClick={() => setConfirming(true)} disabled={cancel.isPending}>
                 Pause run
               </Button>
             )}
             {paused && (
               <Button className="min-h-11" onClick={() => resume.mutate()} disabled={resume.isPending}>
-                {resume.isPending ? 'Resuming…' : 'Resume screening'}
+                {resume.isPending ? 'Resuming…' : batchRun ? 'Screen the rest now' : 'Resume screening'}
               </Button>
             )}
             {run.status === 'failed' && (
-              <Button className="min-h-11" onClick={() => start.mutate({}, { onError: (e) => toast.error(e.message) })} disabled={start.isPending}>
-                {start.isPending ? 'Starting…' : 'Try again'}
+              <Button className="min-h-11" onClick={() => start.mutate({ mode: 'live' }, { onError: (e) => toast.error(e.message) })} disabled={start.isPending}>
+                {start.isPending ? 'Starting…' : batchRun ? 'Screen normally instead' : 'Try again'}
               </Button>
             )}
             {run.status === 'completed' && (

@@ -31,7 +31,7 @@ function RunRow({ run, version, projectId }: { run: ScreeningRunOut; version: nu
   })
   const progress = runProgress(run.screened_count, run.total_articles)
   const when = run.completed_at ?? run.created_at
-  const label = `${run.stage === 'fulltext' ? 'Full text' : 'Abstracts'} · criteria v${version}`
+  const label = `${run.stage === 'fulltext' ? 'Full text' : 'Abstracts'} · criteria v${version}${run.mode === 'batch' ? ' · Batch' : ''}`
 
   return (
     <li className="flex items-center gap-3 border-t border-line py-2 first:border-t-0">
