@@ -73,7 +73,7 @@ The canonical product spec is `docs/litprism-spec-v7.md` (local only).
 | feat/notifications | — | In-app bell and email (Resend) when screening, full text or benchmark tasks finish; notification settings; live status kept | ✅ Built (PR #114) |
 | feat/batch-screening | — | Batch mode with Gemini Batch API (cheaper, within 24 h): submit, 5-min poller, live second pass for failures, status card, cancel, notify on done | ✅ Built (PR #115) |
 | feat/running-tasks | — | "Running now" in the notification bell: every running task across reviews (screening, batch, benchmark, full text, search) with progress, ETA and status; ring on the bell | ✅ Built (PR #116) |
-| fix/daily-quota | — | Daily AI limit (Gemini free tier 500/day): stop retrying, pause the run with "continues at 09:00", resume automatically, Try now, notify; stale benchmark task stops; daily call counter and pre-run warning | ⏳ |
+| fix/daily-quota | — | Daily AI limit (Gemini free tier 500/day): stop retrying, pause the run with "continues at 09:00", resume automatically, Try now, notify; stale benchmark task stops; daily call counter and pre-run warning | 🚧 Building (started 2026-12-30 13:56Z) |
 ---
 
 
