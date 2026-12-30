@@ -14,7 +14,8 @@ async def _run(run_id: str) -> None:
     from db.engine import AsyncSessionLocal
     from db.models import BenchmarkDataset, BenchmarkRecord, BenchmarkRun
     from litprism.screen.criteria import Criteria
-    from litprism.screen.llm import Usage, usage_sink
+    from litprism.screen.llm import DailyQuotaExceeded, Usage, usage_sink
+    from litprism.screen.models import ScreeningResult
     from litprism.screen.screener import Screener
     from litprism.screen.strategies import StrategyConfig, get_strategy
     from services.benchmarks import CHUNK, as_article, score
@@ -49,25 +50,52 @@ async def _run(run_id: str) -> None:
             criteria = Criteria(
                 inclusion=ds.criteria["inclusion"], exclusion=ds.criteria["exclusion"]
             )
-            run.status, run.total, run.processed = "running", len(records), 0
+            results, error_count, held_out, start = [], 0, set(), 0
+            prior_calls, prior_seconds = 0, 0.0
+            if run.partial:  # continuing after a pause at the daily limit: keep what was done
+                results = [ScreeningResult.model_validate(d) for d in run.partial["results"]]
+                error_count = run.partial.get("errors", 0)
+                held_out = set(run.partial.get("held_out", []))
+                start = run.partial.get("next", 0)
+                prior_calls = run.partial.get("calls", 0)
+                prior_seconds = run.partial.get("seconds", 0.0)
+                run.partial = None
+            run.status, run.total, run.processed = "running", len(records), start
+            run.paused_reason, run.resume_at = None, None
             await db.commit()
 
-            results, error_count, held_out = [], 0, set()
             try:
-                for i in range(0, len(records), CHUNK):
+                for i in range(start, len(records), CHUNK):
                     chunk = records[i : i + CHUNK]
-                    out = await strategy.screen(
-                        [as_article(r) for r in chunk], criteria, config=config
-                    )
+                    try:
+                        out = await strategy.screen(
+                            [as_article(r) for r in chunk], criteria, config=config
+                        )
+                    except DailyQuotaExceeded as quota:
+                        await _pause(
+                            db,
+                            run,
+                            ds,
+                            quota,
+                            (results, error_count, held_out, i),
+                            {
+                                "calls": prior_calls + screener.calls,
+                                "seconds": prior_seconds + time.monotonic() - started,
+                            },
+                        )
+                        return
                     results.extend(out.results)
                     error_count += len(out.errors)
                     held_out |= out.excluded_ids
                     run.processed = min(i + CHUNK, len(records))
                     await db.commit()
+                    await db.refresh(run)
+                    if run.status != "running":  # expired, failed or cancelled meanwhile: stop
+                        return
             finally:
                 usage_sink.reset(token)
-            run.calls = screener.calls
-            run.duration_seconds = round(time.monotonic() - started, 1)
+            run.calls = prior_calls + screener.calls
+            run.duration_seconds = round(prior_seconds + time.monotonic() - started, 1)
             if usage.reported:
                 run.input_tokens, run.output_tokens = usage.input_tokens, usage.output_tokens
             run.excluded_from_scoring = len(held_out)
@@ -89,6 +117,38 @@ async def _run(run_id: str) -> None:
         run.completed_at = datetime.now(UTC)
         await db.commit()
         await _notify_done(db, run, ds)
+
+
+async def _pause(db, run, ds, quota, progress, totals) -> None:
+    """The AI's daily limit is reached: keep the records scored so far and continue later."""
+    from services import quota as quota_service
+
+    results, error_count, held_out, next_index = progress
+    await db.refresh(run)
+    if run.status != "running":
+        return
+    run.status = "paused"
+    run.paused_reason = quota_service.DAILY_LIMIT
+    run.resume_at = quota.resume_at
+    run.partial = {
+        "results": [r.model_dump(mode="json") for r in results],
+        "errors": error_count,
+        "held_out": sorted(held_out),
+        "next": next_index,
+        **totals,
+    }
+    run.processed = next_index
+    await db.commit()
+    if run.owner_id:
+        await quota_service.notify_paused(
+            db,
+            run_id=run.id,
+            user_ids=[run.owner_id],
+            project_id=None,
+            link="/benchmarks",
+            resume_at=quota.resume_at,
+            what=f"benchmark {ds.name if ds else ''} · {run.strategy}".strip(),
+        )
 
 
 async def _notify_done(db, run, ds) -> None:

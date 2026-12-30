@@ -74,8 +74,8 @@ async def test_waits_for_the_providers_hint_not_a_second_or_two(sleeps):
     assert sleeps == [31.0, 31.0]  # hint + 1 s, twice
 
 
-async def test_a_huge_hint_is_capped(sleeps):
-    err = _rate_limit("Please retry in 3600s")
+async def test_a_long_hint_under_ten_minutes_is_capped(sleeps):
+    err = _rate_limit("Please retry in 500s")
     with patch.object(llm.litellm, "acompletion", AsyncMock(side_effect=[err, _ok()])):
         await _call_with_retry({}, 60)
     assert sleeps == [llm._MAX_RATE_LIMIT_WAIT]
@@ -267,3 +267,54 @@ def test_from_env_openai_is_unchanged(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "openai")
     monkeypatch.setenv("OPENAI_API_KEY", "k")
     assert Screener.from_env()._sem._value == 10
+
+
+# --- daily quota -------------------------------------------------------------------------
+
+_DAILY = (
+    "You exceeded your current quota. quotaId: GenerateRequestsPerDayPerProjectPerModel-FreeTier "
+    'quotaValue: 500 "retryDelay": "65288s"'
+)
+
+
+def test_daily_quota_text_is_detected_and_resume_uses_the_hint():
+    from datetime import UTC, datetime, timedelta
+
+    from litprism.screen.llm import daily_resume_at, is_daily_quota
+
+    exc = _rate_limit(_DAILY)
+    assert is_daily_quota(exc)
+    now = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
+    assert daily_resume_at(exc, now) == now + timedelta(seconds=65288 + 120)
+
+
+def test_short_retry_delay_without_perday_is_still_transient():
+    from litprism.screen.llm import is_daily_quota
+
+    exc = _rate_limit('You exceeded your current quota "retryDelay": "30s"')
+    assert not is_daily_quota(exc)
+    assert is_transient(exc)
+
+
+def test_perday_without_hint_resumes_at_next_pacific_midnight():
+    from datetime import UTC, datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from litprism.screen.llm import daily_resume_at
+
+    exc = _rate_limit("GenerateRequestsPerDayPerProjectPerModel exceeded")
+    now = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)  # 04:00 Pacific
+    got = daily_resume_at(exc, now)
+    assert got == datetime(2026, 12, 31, 0, 0, tzinfo=ZoneInfo("America/Los_Angeles")).astimezone(
+        UTC
+    ) + timedelta(minutes=2)
+
+
+async def test_daily_quota_is_raised_at_once_without_retry(sleeps):
+    from litprism.screen.llm import DailyQuotaExceeded
+
+    mock = AsyncMock(side_effect=_rate_limit(_DAILY))
+    with patch.object(llm.litellm, "acompletion", mock), pytest.raises(DailyQuotaExceeded):
+        await _call_with_retry({"model": "gemini/m"}, 5)
+    assert mock.call_count == 1
+    assert sleeps == []

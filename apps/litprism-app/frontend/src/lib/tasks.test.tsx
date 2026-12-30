@@ -17,6 +17,8 @@ const base: ActiveTaskOut = {
   detail: null,
   link: '/projects/p/screening',
   run_id: 'r1',
+  status: 'running',
+  resume_at: null,
 }
 
 describe('task progress', () => {

@@ -43,6 +43,7 @@ import type {
   LabelCheckOut,
   BenchmarkDatasetOut,
   BenchmarkRunOut,
+  AiQuotaOut,
   BenchmarkRunIn,
   BenchmarkCompareRow,
   ActivityEventListOut,
@@ -93,6 +94,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 export const api = {
   me: {
     get: () => request<MeOut>('/me'),
+    aiQuota: () => request<AiQuotaOut>('/me/ai-quota'),
   },
   tasks: {
     active: () => request<ActiveTasksOut>('/tasks/active'),
@@ -118,6 +120,10 @@ export const api = {
         body: JSON.stringify(body),
       }),
     compare: () => request<BenchmarkCompareRow[]>('/benchmarks/compare'),
+    resume: (runId: string) =>
+      request<BenchmarkRunOut>(`/benchmarks/runs/${runId}/resume`, { method: 'POST' }),
+    cancel: (runId: string) =>
+      request<BenchmarkRunOut>(`/benchmarks/runs/${runId}/cancel`, { method: 'POST' }),
   },
   projects: {
     list: () => request<ProjectOut[]>('/projects'),

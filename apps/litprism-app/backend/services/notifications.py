@@ -21,6 +21,7 @@ SCREENING_FAILED = "screening_failed"
 FULLTEXT_DONE = "fulltext_done"
 BENCHMARK_DONE = "benchmark_done"
 BATCH_DONE = "batch_done"
+PAUSED_DAILY_LIMIT = "paused_daily_limit"
 
 RESEND_URL = "https://api.resend.com/emails"
 LONG_TASK_SECONDS = 300  # "long" email mode: only tasks that took over 5 minutes

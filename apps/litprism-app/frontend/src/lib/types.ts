@@ -12,6 +12,7 @@ export type NotificationKind =
   | 'fulltext_done'
   | 'benchmark_done'
   | 'batch_done'
+  | 'paused_daily_limit'
 
 export interface NotificationOut {
   id: string
@@ -44,6 +45,8 @@ export interface ActiveTaskOut {
   detail: string | null
   link: string
   run_id: string | null
+  status: 'running' | 'paused'
+  resume_at: string | null
 }
 
 export interface ActiveTasksOut {
@@ -333,6 +336,13 @@ export interface ScreeningRunOut {
   /** A batch run still waiting on Google (not the per-record progress bar). */
   batch_waiting: boolean
   batch_error: string | null
+  /** 'daily_limit' when the AI's daily limit paused the run; null for a pause by a person. */
+  paused_reason: string | null
+  /** When a daily-limit pause continues by itself. */
+  resume_at: string | null
+  /** Set when a run is started: AI calls counted today, and left (when LLM_DAILY_LIMIT is set). */
+  daily_calls_used: number | null
+  daily_calls_left: number | null
   started_at: string | null
   completed_at: string | null
   resumed_at: string | null
@@ -535,10 +545,16 @@ export interface BenchmarkMetrics {
   missed_records?: { title: string; reasoning: string }[]
 }
 
+/** `GET /me/ai-quota`: AI calls counted today, and left when the daily limit is known. */
+export interface AiQuotaOut {
+  daily_calls_used: number | null
+  daily_calls_left: number | null
+}
+
 export interface BenchmarkRunOut {
   id: string
   dataset_id: string
-  status: 'pending' | 'running' | 'completed' | 'failed'
+  status: 'pending' | 'running' | 'paused' | 'completed' | 'failed'
   total: number
   processed: number
   model_used: string | null
@@ -561,6 +577,10 @@ export interface BenchmarkRunOut {
   batch_jobs: BatchJobOut[] | null
   batch_submitted_at: string | null
   batch_checked_at: string | null
+  paused_reason: string | null
+  resume_at: string | null
+  daily_calls_used: number | null
+  daily_calls_left: number | null
 }
 
 export type BenchmarkStrategy =

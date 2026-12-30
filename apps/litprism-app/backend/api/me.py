@@ -3,8 +3,9 @@ from dataclasses import asdict
 from config import settings
 from dependencies import CurrentUser
 from fastapi import APIRouter
+from services import quota
 
-from api.schemas import MeOut
+from api.schemas import AiQuotaOut, MeOut
 
 router = APIRouter(tags=["me"])
 
@@ -12,3 +13,9 @@ router = APIRouter(tags=["me"])
 @router.get("/me", response_model=MeOut)
 async def get_me(user: CurrentUser) -> MeOut:
     return MeOut(**asdict(user), batch_supported=settings.llm_provider == "gemini")
+
+
+@router.get("/me/ai-quota", response_model=AiQuotaOut)
+async def get_ai_quota(_: CurrentUser) -> AiQuotaOut:
+    used, left = quota.daily_calls()
+    return AiQuotaOut(daily_calls_used=used, daily_calls_left=left)

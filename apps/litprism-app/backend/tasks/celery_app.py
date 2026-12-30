@@ -1,4 +1,5 @@
 from celery import Celery
+from celery.signals import worker_process_init
 from config import settings
 
 celery_app = Celery(
@@ -13,6 +14,7 @@ celery_app = Celery(
         "tasks.benchmark",
         "tasks.notifications",
         "tasks.batch",
+        "tasks.quota",
     ],
 )
 celery_app.conf.task_serializer = "json"
@@ -27,4 +29,15 @@ celery_app.conf.beat_schedule = {
         "task": "tasks.batch.poll_batches",
         "schedule": 300.0,
     },
+    "resume-paused-every-5-minutes": {
+        "task": "tasks.quota.resume_paused",
+        "schedule": 300.0,
+    },
 }
+
+
+@worker_process_init.connect
+def _count_llm_calls(**_kwargs) -> None:
+    from services.quota import install_call_counter
+
+    install_call_counter()

@@ -1,6 +1,13 @@
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { useBenchmarkCompare, useBenchmarks, useStartBenchmark } from '@/hooks/useBenchmarks'
+import {
+  useBenchmarkCompare,
+  useBenchmarks,
+  useCancelBenchmark,
+  useResumeBenchmark,
+  useStartBenchmark,
+} from '@/hooks/useBenchmarks'
+import { isDailyPause, pausedMessage, preRunWarning } from '@/lib/quota'
 import {
   STRATEGIES,
   bestBalanceKey,
@@ -14,7 +21,7 @@ import {
   strategyName,
 } from '@/lib/benchmarkCompare'
 import type { BenchmarkDatasetOut, BenchmarkStrategy, RunMode } from '@/lib/types'
-import { useMe } from '@/hooks/useMe'
+import { useAiQuota, useMe } from '@/hooks/useMe'
 import { RunModeChoice } from '@/components/screening/RunModeChoice'
 import { PageHeader } from '@/components/common/PageHeader'
 import { Banner } from '@/components/common/Banner'
@@ -39,6 +46,9 @@ function Metric({ label, value, hint }: { label: string; value: string; hint: st
 
 function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
   const start = useStartBenchmark()
+  const resume = useResumeBenchmark()
+  const cancel = useCancelBenchmark()
+  const { data: aiQuota } = useAiQuota()
   const [strategy, setStrategy] = useState<BenchmarkStrategy>('baseline')
   const [model, setModel] = useState('')
   const [stronger, setStronger] = useState('')
@@ -50,6 +60,8 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
   const strongerModel = stronger.trim() || ds.default_escalation_model || ''
   const run = ds.latest_run
   const running = run?.status === 'pending' || run?.status === 'running'
+  const dailyPause = !!run && isDailyPause(run)
+  const warning = preRunWarning(calls, aiQuota?.daily_calls_left ?? null)
   const m = run?.status === 'completed' ? run.metrics : null
 
   return (
@@ -107,6 +119,34 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
           </p>
           <LeaveNote />
         </div>
+      )}
+
+      {dailyPause && run && (
+        <Banner
+          tone="warning"
+          title="Paused by the AI's daily limit"
+          action={
+            <div className="flex gap-2">
+              <Button
+                className="min-h-11"
+                onClick={() => resume.mutate(run.id, { onError: (e) => toast.error(e.message) })}
+                disabled={resume.isPending}
+              >
+                Try now
+              </Button>
+              <Button
+                variant="outline"
+                className="min-h-11"
+                onClick={() => cancel.mutate(run.id, { onError: (e) => toast.error(e.message) })}
+                disabled={cancel.isPending}
+              >
+                Cancel
+              </Button>
+            </div>
+          }
+        >
+          {pausedMessage(run.resume_at)} {run.processed} of {run.total} records are done and kept.
+        </Banner>
       )}
 
       {run?.status === 'failed' && (
@@ -223,12 +263,17 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
             { onError: (e) => toast.error(e.message) },
           )
         }
-        disabled={running || busy || start.isPending || (escalating && !strongerModel)}
+        disabled={running || dailyPause || busy || start.isPending || (escalating && !strongerModel)}
       >
         {running
           ? 'Running…'
           : `Run ${(info.short ?? info.label).toLowerCase()} · about ${calls.toLocaleString()} AI calls${escalating ? ', plus one stronger-model call per unsure record' : ''}`}
       </Button>
+      {warning && mode === 'live' && (
+        <p role="status" className="text-xs text-uncertain-fg">
+          {warning}
+        </p>
+      )}
       {escalating && !strongerModel && (
         <p className="text-xs text-text-2">Type a stronger model to run this strategy.</p>
       )}
@@ -301,7 +346,7 @@ function CompareSection({ anyRunning }: { anyRunning: boolean }) {
 
 export function BenchmarksPage() {
   const { data, isLoading, isError } = useBenchmarks()
-  const anyRunning = !!data?.some((d) => ['pending', 'running'].includes(d.latest_run?.status ?? ''))
+  const anyRunning = !!data?.some((d) => ['pending', 'running', 'paused'].includes(d.latest_run?.status ?? ''))
 
   return (
     <div className="flex max-w-3xl flex-col gap-4">

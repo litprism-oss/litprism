@@ -5,7 +5,8 @@ from datetime import datetime
 from db.models import Article, BenchmarkDataset, BenchmarkRun, Project, ScreeningRun, SearchRun
 from dependencies import DB, CurrentUser
 from fastapi import APIRouter
-from sqlalchemy import func, select
+from services import quota
+from sqlalchemy import func, or_, select
 
 from api.schemas import ActiveTaskOut, ActiveTasksOut
 
@@ -51,7 +52,11 @@ async def active_tasks(user: CurrentUser, db: DB) -> ActiveTasksOut:
                 await db.execute(
                     select(ScreeningRun).where(
                         ScreeningRun.project_id.in_(ids),
-                        ScreeningRun.status.in_(("running", "pending")),
+                        or_(
+                            ScreeningRun.status.in_(("running", "pending")),
+                            (ScreeningRun.status == "paused")
+                            & (ScreeningRun.paused_reason == quota.DAILY_LIMIT),
+                        ),
                     )
                 )
             )
@@ -64,6 +69,8 @@ async def active_tasks(user: CurrentUser, db: DB) -> ActiveTasksOut:
             detail = None
             if batch:
                 detail = _batch_detail(r)
+            elif r.status == "paused" and r.resume_at:
+                detail = quota.paused_message(r.resume_at)
             elif r.auto_retry_pending:
                 detail = f"Retrying {r.error_count} records that failed"
             tasks.append(
@@ -85,6 +92,8 @@ async def active_tasks(user: CurrentUser, db: DB) -> ActiveTasksOut:
                     detail=detail,
                     link=f"/projects/{r.project_id}/screening",
                     run_id=r.id,
+                    status="paused" if r.status == "paused" else "running",
+                    resume_at=r.resume_at if r.status == "paused" else None,
                 )
             )
 
@@ -164,7 +173,9 @@ async def active_tasks(user: CurrentUser, db: DB) -> ActiveTasksOut:
                 errors=0,
                 started_at=b.created_at,
                 detail=(
-                    f"Waiting for Google · last checked {_clock(b.batch_checked_at)}"
+                    quota.paused_message(b.resume_at)
+                    if b.status == "paused" and b.resume_at
+                    else f"Waiting for Google · last checked {_clock(b.batch_checked_at)}"
                     if b.mode == "batch" and b.batch_checked_at
                     else "Waiting for Google"
                     if b.mode == "batch"
@@ -172,6 +183,8 @@ async def active_tasks(user: CurrentUser, db: DB) -> ActiveTasksOut:
                 ),
                 link="/benchmarks",
                 run_id=b.id,
+                status="paused" if b.status == "paused" else "running",
+                resume_at=b.resume_at if b.status == "paused" else None,
             )
         )
 
