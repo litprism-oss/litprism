@@ -23,6 +23,7 @@ docs/*.md
 !docs/litprism-feat-notifications.md
 !docs/litprism-feat-batch-screening.md
 !docs/litprism-feat-running-tasks.md
+!docs/litprism-fix-daily-quota.md
 
 # Environment variables
 .env
