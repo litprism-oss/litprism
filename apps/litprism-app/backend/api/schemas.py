@@ -573,13 +573,20 @@ class BenchmarkRunOut(BaseModel):
     duration_seconds: float | None = None
     excluded_from_scoring: int = 0
     estimated_calls: int | None = None  # set when a run is started
+    escalation_model: str | None = None
+    escalated: int | None = None
+    escalation_note: str | None = None  # set when a run is started
 
     model_config = {"from_attributes": True}
 
 
 class BenchmarkRunIn(BaseModel):
-    strategy: Literal["baseline", "two-pass", "per-criterion", "few-shot"] = "baseline"
+    strategy: Literal[
+        "baseline", "two-pass", "per-criterion", "few-shot", "escalate", "two-pass-escalate"
+    ] = "baseline"
     model: str | None = Field(default=None, max_length=200)
+    # The stronger model for the escalation strategies; ignored by the others.
+    escalation_model: str | None = Field(default=None, max_length=200)
 
 
 class BenchmarkCompareRow(BaseModel):
@@ -595,6 +602,9 @@ class BenchmarkCompareRow(BaseModel):
     output_tokens: int | None = None
     duration_seconds: float | None = None
     excluded_from_scoring: int = 0
+    escalation_model: str | None = None
+    escalated: int | None = None  # records sent to the stronger model
+    escalated_share: float | None = None  # of the records with an abstract
 
 
 class BenchmarkDatasetOut(BaseModel):
@@ -606,6 +616,7 @@ class BenchmarkDatasetOut(BaseModel):
     record_count: int
     relevant_count: int
     records_with_abstract: int = 0  # records that cost an AI call (no abstract = no call)
+    default_escalation_model: str | None = None  # server default (LLM_ESCALATION_MODEL)
     latest_run: BenchmarkRunOut | None = None
 
 

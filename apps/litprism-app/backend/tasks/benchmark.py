@@ -37,7 +37,12 @@ async def _run(run_id: str) -> None:
             screener.use_model(run.model)
             strategy = get_strategy(run.strategy)
             labels = {r.id: r.label for r in records}
-            config = StrategyConfig(screener, labels=labels, pool=[as_article(r) for r in records])
+            config = StrategyConfig(
+                screener,
+                labels=labels,
+                pool=[as_article(r) for r in records],
+                escalation_model=run.escalation_model,
+            )
             usage, started = Usage(), time.monotonic()
             token = usage_sink.set(usage)
             criteria = Criteria(
@@ -65,9 +70,11 @@ async def _run(run_id: str) -> None:
             if usage.reported:
                 run.input_tokens, run.output_tokens = usage.input_tokens, usage.output_tokens
             run.excluded_from_scoring = len(held_out)
+            if run.escalation_model:
+                run.escalated = sum(1 for r in results if r.escalated)
 
             if results:
-                run.model_used = results[0].model_used
+                run.model_used = results[0].model_used.split(" → ")[0]  # the first model
             run.metrics = score(
                 results,
                 {r.id: r.label for r in records},

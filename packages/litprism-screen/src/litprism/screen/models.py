@@ -56,6 +56,7 @@ class ScreeningResult(BaseModel):
     human_override: bool = False
     human_decision: str | None = None
     human_note: str | None = None
+    escalated: bool = False  # re-asked by a stronger model (strategies 'escalate*')
 
 
 class ScreenableArticle(Protocol):

@@ -200,6 +200,7 @@ Variables (Variables tab, not Secrets):
 | `LLM_PROVIDER` | optional | `openai`, `gemini`, `azure` or `ollama`. Inferred from whichever API key you set |
 | `LLM_CONCURRENCY` | optional | articles screened at once; default 3 for Gemini (free keys rate-limit quickly), 10 for other providers |
 | `LLM_MODEL` | optional | defaults: `gpt-4o-mini` for OpenAI, `gemini-3.5-flash-lite` for Gemini |
+| `LLM_ESCALATION_MODEL` | optional | default stronger model for the Benchmarks escalation strategies (GitHub variable of the same name) |
 
 Optional secret `SUPABASE_JWT_SECRET`: only for an older Supabase project that still signs
 tokens with a shared secret (Project Settings → API → JWT Secret). Leave it unset on a

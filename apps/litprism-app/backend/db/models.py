@@ -491,3 +491,6 @@ class BenchmarkRun(Base):
     output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     duration_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
     excluded_from_scoring: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Escalation strategies: the stronger model, and how many records were sent to it.
+    escalation_model: Mapped[str | None] = mapped_column(String, nullable=True)
+    escalated: Mapped[int | None] = mapped_column(Integer, nullable=True)

@@ -279,3 +279,138 @@ async def test_compare_report_is_a_markdown_table():
     report = compare.markdown([row])
     assert "| baseline | gpt-4o-mini | 100.0% |" in report and "**Demo**" in report
     assert row.calls == 8
+
+
+# --- escalation ---------------------------------------------------------------------------
+
+
+def _reply(kind: str, confidence: float = 0.9) -> str:
+    assess = {"include": "confirmed", "exclude": "refuted", "uncertain": "unassessable"}[kind]
+    return json.dumps(
+        {
+            "confidence": confidence,
+            "reasoning": f"r-{kind}",
+            "criteria_hits": _hits(assess, "refuted" if kind != "uncertain" else "unassessable"),
+        }
+    )
+
+
+def esc_cfg(model="strong-model"):
+    return StrategyConfig(Screener(OpenAIConfig(api_key="k")), escalation_model=model)
+
+
+def _scripted(first, strong="include", first_conf=0.9):
+    """Cheap model (gpt-4o-mini) answers `first`; the stronger model answers `strong`."""
+    calls: list[str] = []
+
+    async def fake(config, prompt, seed=None):
+        calls.append(config.model)
+        if config.model == "strong-model":
+            return _reply(strong, 0.95)
+        return _reply(first, first_conf)
+
+    return fake, calls
+
+
+async def test_escalate_uncertain_goes_to_stronger_model():
+    fake, calls = _scripted("uncertain", "include")
+    with patch(_PATCH, fake):
+        run = await get_strategy("escalate").screen(
+            [A("1", "Wilson disease zinc", ABSTRACT)], CRITERIA, config=esc_cfg()
+        )
+    (r,) = run.results
+    assert calls == ["gpt-4o-mini", "strong-model"]
+    assert r.decision == "include" and r.escalated
+    assert r.model_used == "gpt-4o-mini → strong-model"
+    assert r.reasoning.startswith(
+        "Checked again by strong-model (first answer: uncertain, confidence 0.9)."
+    )
+
+
+async def test_escalate_low_confidence_exclude_is_escalated():
+    fake, calls = _scripted("exclude", "include", first_conf=0.59)
+    with patch(_PATCH, fake):
+        run = await get_strategy("escalate").screen(
+            [A("1", "t", ABSTRACT)], CRITERIA, config=esc_cfg()
+        )
+    assert len(calls) == 2 and run.results[0].escalated
+
+
+@pytest.mark.parametrize(("first", "conf"), [("exclude", 0.6), ("exclude", 0.95), ("include", 0.1)])
+async def test_escalate_confident_exclude_and_every_include_stay(first, conf):
+    fake, calls = _scripted(first, first_conf=conf)
+    with patch(_PATCH, fake):
+        run = await get_strategy("escalate").screen(
+            [A("1", "t", ABSTRACT)], CRITERIA, config=esc_cfg()
+        )
+    assert calls == ["gpt-4o-mini"]
+    assert not run.results[0].escalated
+    assert run.results[0].model_used == "gpt-4o-mini"
+
+
+async def test_escalate_no_abstract_makes_no_call():
+    fake, calls = _scripted("uncertain")
+    with patch(_PATCH, fake):
+        run = await get_strategy("escalate").screen([A("1", "t", None)], CRITERIA, config=esc_cfg())
+    assert calls == [] and run.results[0].decision == "uncertain" and not run.results[0].escalated
+
+
+async def test_escalate_error_is_not_escalated():
+    calls = []
+
+    async def fake(config, prompt, seed=None):
+        calls.append(config.model)
+        raise RuntimeError("boom")
+
+    with patch(_PATCH, fake):
+        run = await get_strategy("escalate").screen(
+            [A("1", "t", ABSTRACT)], CRITERIA, config=esc_cfg()
+        )
+    assert run.results == [] and len(run.errors) == 1
+    assert set(calls) == {"gpt-4o-mini"}
+
+
+async def test_two_pass_escalate_disagreement_is_escalated():
+    answers = iter([_reply("include"), _reply("exclude")])
+    calls = []
+
+    async def fake(config, prompt, seed=None):
+        calls.append(config.model)
+        return _reply("exclude", 0.95) if config.model == "strong-model" else next(answers)
+
+    with patch(_PATCH, fake):
+        run = await get_strategy("two-pass-escalate").screen(
+            [A("1", "t", ABSTRACT)], CRITERIA, config=esc_cfg()
+        )
+    assert calls.count("strong-model") == 1 and calls.count("gpt-4o-mini") == 2
+    r = run.results[0]
+    assert r.decision == "exclude" and r.escalated
+    assert "first answer: uncertain" in r.reasoning
+
+
+async def test_two_pass_escalate_agreeing_confident_answers_are_not_escalated():
+    fake, calls = _scripted("include")
+    with patch(_PATCH, fake):
+        run = await get_strategy("two-pass-escalate").screen(
+            [A("1", "t", ABSTRACT)], CRITERIA, config=esc_cfg()
+        )
+    assert calls == ["gpt-4o-mini"] * 2 and not run.results[0].escalated
+
+
+async def test_escalation_model_required_and_must_differ():
+    with pytest.raises(ValueError, match="required"):
+        await get_strategy("escalate").screen(
+            [A("1", "t", ABSTRACT)], CRITERIA, config=esc_cfg(model=None)
+        )
+    with pytest.raises(ValueError, match="differ"):
+        await get_strategy("escalate").screen(
+            [A("1", "t", ABSTRACT)], CRITERIA, config=esc_cfg(model="gpt-4o-mini")
+        )
+
+
+async def test_escalation_calls_are_counted_on_the_run_screener():
+    fake, _ = _scripted("uncertain", "include")
+    c = esc_cfg()
+    with patch(_PATCH, fake):
+        await get_strategy("escalate").screen([A("1", "t", ABSTRACT)], CRITERIA, config=c)
+    assert c.screener.calls == 2
