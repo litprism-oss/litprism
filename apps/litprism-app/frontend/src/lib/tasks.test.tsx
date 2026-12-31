@@ -19,6 +19,7 @@ const base: ActiveTaskOut = {
   run_id: 'r1',
   status: 'running',
   resume_at: null,
+  rpm_limit: null,
 }
 
 describe('task progress', () => {
@@ -34,6 +35,15 @@ describe('task progress', () => {
     expect(etaLabel({ ...base, done: 5 }, NOW)).toBeNull()
     expect(etaLabel(base, new Date('2026-12-30T10:00:20Z'))).toBeNull()
     expect(etaLabel({ ...base, started_at: null }, NOW)).toBeNull()
+  })
+  it('uses the per-minute limit when it is known', () => {
+    // 68 records left at 10 per minute -> about 7 min, however fast it went so far
+    expect(etaLabel({ ...base, rpm_limit: 10 }, NOW)).toBe('about 7 min left')
+    // known from the first call: no waiting for 10 records and 30 s
+    expect(etaLabel({ ...base, done: 0, rpm_limit: 10 }, new Date('2026-12-30T10:00:05Z'))).toBe(
+      'about 15 min left',
+    )
+    expect(etaLabel({ ...base, done: 150, rpm_limit: 10 }, NOW)).toBeNull()
   })
   it('estimates from the rate since start', () => {
     // 82 records in 10 min -> 68 left ≈ 8.3 min

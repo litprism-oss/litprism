@@ -2,10 +2,11 @@
 
 from datetime import datetime
 
+from config import settings
 from db.models import Article, BenchmarkDataset, BenchmarkRun, Project, ScreeningRun, SearchRun
 from dependencies import DB, CurrentUser
 from fastapi import APIRouter
-from services import quota
+from services import quota, rate_limit
 from sqlalchemy import func, or_, select
 
 from api.schemas import ActiveTaskOut, ActiveTasksOut
@@ -94,6 +95,7 @@ async def active_tasks(user: CurrentUser, db: DB) -> ActiveTasksOut:
                     run_id=r.id,
                     status="paused" if r.status == "paused" else "running",
                     resume_at=r.resume_at if r.status == "paused" else None,
+                    rpm_limit=None if batch else rate_limit.rpm_for_model(settings.llm_model),
                 )
             )
 
@@ -161,6 +163,7 @@ async def active_tasks(user: CurrentUser, db: DB) -> ActiveTasksOut:
         )
     ).all()
     for b, dataset_name in benchmarks:
+        model_name = b.model or settings.llm_model
         tracked = b.mode != "batch" and (b.total or 0) > 0
         tasks.append(
             ActiveTaskOut(
@@ -185,6 +188,7 @@ async def active_tasks(user: CurrentUser, db: DB) -> ActiveTasksOut:
                 run_id=b.id,
                 status="paused" if b.status == "paused" else "running",
                 resume_at=b.resume_at if b.status == "paused" else None,
+                rpm_limit=None if b.mode == "batch" else rate_limit.rpm_for_model(model_name),
             )
         )
 

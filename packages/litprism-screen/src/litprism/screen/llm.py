@@ -2,14 +2,17 @@
 
 import asyncio
 import contextlib
+import json
 import os
 import random
 import re
+import time
+from collections import deque
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Literal, Protocol
 from zoneinfo import ZoneInfo
 
 import litellm
@@ -293,7 +296,124 @@ def call_budget(config: LLMConfig) -> float:
     Each attempt is already bounded by _get_timeout(); this is only the outer safety net.
     """
     attempts, waits = _RETRY_ATTEMPTS, _RETRY_ATTEMPTS - 1
-    return _get_timeout(config) * attempts + _MAX_RATE_LIMIT_WAIT * waits + 5
+    budget = _get_timeout(config) * attempts + _MAX_RATE_LIMIT_WAIT * waits + 5
+    if rpm_for_config(config) is not None:
+        budget += _WINDOW_SECONDS * attempts  # each attempt may first wait for a pacing slot
+    return budget
+
+
+# --- Pacing: stay under the provider's requests-per-minute limit ------------------------------
+
+_WINDOW_SECONDS = 60.0
+_DEFAULT_GEMINI_RPM = 10
+
+
+def _model_key(model: object) -> str:
+    """The model name without the litellm provider prefix ("gemini/x" -> "x")."""
+    name = str(model or "")
+    return name.split("/", 1)[1] if "/" in name else name
+
+
+def _positive_int(value: object) -> int | None:
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+def rpm_for(model: object) -> int | None:
+    """Requests per minute allowed for the model; None = unpaced.
+
+    LLM_RPM_LIMITS (JSON object, model -> RPM) wins, then LLM_RPM (one number for every model),
+    then 10 for Gemini/Gemma models. 0 means unpaced. OpenAI, Azure and Ollama are unpaced.
+    """
+    name = _model_key(model)
+    raw_limits = os.environ.get("LLM_RPM_LIMITS", "").strip()
+    if raw_limits:
+        with contextlib.suppress(ValueError):
+            limits = json.loads(raw_limits)
+            if isinstance(limits, dict) and name in limits:
+                return _positive_int(limits[name])
+    raw_rpm = os.environ.get("LLM_RPM", "").strip()
+    if raw_rpm:
+        parsed = _positive_int(raw_rpm)
+        if parsed is not None or raw_rpm.lstrip("-").isdigit():
+            return parsed
+    full = str(model or "").lower()
+    if full.startswith("gemini/") or name.lower().startswith(("gemini", "gemma")):
+        return _DEFAULT_GEMINI_RPM
+    return None
+
+
+def rpm_for_config(config: "LLMConfig") -> int | None:
+    """Requests per minute for the model this config sends to."""
+    if isinstance(config, GeminiConfig):
+        return rpm_for(f"gemini/{config.model}")
+    if isinstance(config, OpenAIConfig):
+        return rpm_for(config.model)
+    if isinstance(config, AzureOpenAIConfig):
+        return rpm_for(f"azure/{config.azure_deployment}")
+    return rpm_for(f"ollama/{config.model}")
+
+
+class RateLimiter(Protocol):
+    async def acquire(self, model: str) -> None: ...
+
+
+def _jitter_wait() -> float:
+    """A little extra wait so parallel callers do not wake in lockstep. A seam for tests."""
+    return random.uniform(0.0, 0.25)
+
+
+class InProcessLimiter:
+    """Sliding window per model, shared by every call in this process."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic, sleep=None) -> None:
+        self._clock = clock
+        self._sleep = sleep or asyncio.sleep
+        self._calls: dict[str, deque[float]] = {}
+
+    def _reserve(self, model: str, rpm: int) -> float:
+        """0 and the slot is taken, else seconds until the oldest call leaves the window."""
+        now = self._clock()
+        calls = self._calls.setdefault(model, deque())
+        while calls and now - calls[0] >= _WINDOW_SECONDS:
+            calls.popleft()
+        if len(calls) < rpm:
+            calls.append(now)
+            return 0.0
+        return max(calls[0] + _WINDOW_SECONDS - now, 0.001)
+
+    async def acquire(self, model: str) -> None:
+        rpm = rpm_for(model)
+        if rpm is None:
+            return
+        key = _model_key(model)
+        while True:
+            wait = self._reserve(key, rpm)
+            if wait <= 0:
+                return
+            await self._sleep(wait + _jitter_wait())
+
+
+_rate_limiter: RateLimiter = InProcessLimiter()
+
+
+def set_rate_limiter(limiter: RateLimiter | None) -> None:
+    """Install the limiter every attempt waits on (None: back to the in-process one)."""
+    global _rate_limiter
+    _rate_limiter = limiter if limiter is not None else InProcessLimiter()
+
+
+async def _pace(model: object) -> None:
+    """Wait for a free slot. Pacing must never fail a call, so a broken limiter is skipped."""
+    try:
+        await _rate_limiter.acquire(str(model or ""))
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # noqa: BLE001
+        return
 
 
 @retry(
@@ -304,6 +424,7 @@ def call_budget(config: LLMConfig) -> float:
     reraise=True,
 )
 async def _call_with_retry(kwargs: dict, timeout: float) -> str:
+    await _pace(kwargs.get("model"))
     _observe_call(kwargs.get("model"))
     try:
         response = await asyncio.wait_for(litellm.acompletion(**kwargs), timeout=timeout)

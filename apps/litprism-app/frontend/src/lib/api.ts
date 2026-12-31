@@ -94,7 +94,8 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 export const api = {
   me: {
     get: () => request<MeOut>('/me'),
-    aiQuota: () => request<AiQuotaOut>('/me/ai-quota'),
+    aiQuota: (model?: string) =>
+      request<AiQuotaOut>(model ? `/me/ai-quota?model=${encodeURIComponent(model)}` : '/me/ai-quota'),
   },
   tasks: {
     active: () => request<ActiveTasksOut>('/tasks/active'),

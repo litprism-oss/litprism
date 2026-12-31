@@ -8,6 +8,7 @@ import { useArticles } from '@/hooks/useArticles'
 import { useStartScreening } from '@/hooks/useScreening'
 import { useProject } from '@/hooks/useProjects'
 import { useAiQuota, useMe } from '@/hooks/useMe'
+import { paceEstimate } from '@/lib/pacing'
 import { preRunWarning } from '@/lib/quota'
 import { RunModeChoice } from './RunModeChoice'
 import { SPOTCHECK_OPTIONS, recommendedSpotcheck } from '@/lib/spotcheck'
@@ -102,6 +103,7 @@ export function ScreeningSetupForm({ projectId }: { projectId: string }) {
   const toScreen = stale?.unscreened ?? total
   const outOfDate = stale?.stale_results ?? 0
   const minutes = Math.max(1, Math.ceil(toScreen / 60))
+  const paced = paceEstimate(toScreen, aiQuota?.rpm_limit)
 
   return (
     <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
@@ -206,7 +208,7 @@ export function ScreeningSetupForm({ projectId }: { projectId: string }) {
             <Clock className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
             {runMode === 'batch'
               ? 'Usually a few hours, at most 24 hours. You can leave; we will notify you when it is done.'
-              : `About ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}. You can leave this page; it keeps going.`}
+              : `${paced ?? `About ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`} You can leave this page; it keeps going.`}
           </li>
           <li className="flex gap-2">
             <FileText className="mt-0.5 size-4 shrink-0" aria-hidden="true" />

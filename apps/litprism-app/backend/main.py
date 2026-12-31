@@ -39,6 +39,10 @@ async def lifespan(app: FastAPI):  # type: ignore[type-arg]
             await seed_datasets(db)
     except Exception:  # noqa: BLE001 - the benchmarks are optional; never keep the API down
         logging.getLogger(__name__).exception("Could not seed the benchmark datasets")
+    # Benchmark previews and any in-API AI call share the workers' per-minute budget.
+    from services.rate_limit import install_rate_limiter
+
+    install_rate_limiter()
     # Forwards screening progress published by the Celery worker to this project's sockets.
     bridge = asyncio.create_task(run_bridge(ws_manager, settings.celery_broker_url))
     try:

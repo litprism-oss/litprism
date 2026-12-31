@@ -7,7 +7,7 @@ from db.models import BenchmarkDataset, BenchmarkRecord, BenchmarkRun
 from dependencies import CurrentUser, Member
 from fastapi import APIRouter, Depends, HTTPException, status
 from litprism.screen.strategies import ESCALATION_STRATEGIES, get_strategy
-from services import quota
+from services import quota, rate_limit
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tasks.batch import submit_batch_benchmark
@@ -218,6 +218,8 @@ async def start_benchmark(
     out = BenchmarkRunOut.model_validate(run)
     out.estimated_calls = (with_abstract or 0) * strategy.calls_per_record
     out.daily_calls_used, out.daily_calls_left = quota.daily_calls(model)
+    out.expected_minutes = rate_limit.expected_minutes(out.estimated_calls, model)
+    out.rpm_limit = rate_limit.rpm_for_model(model)
     if escalation_model:
         out.escalation_note = "plus one stronger-model call per unsure record (often 10–30 %)"
     return out

@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, 
 from litprism.screen.criteria import Criteria
 from litprism.screen.models import ReviewType as ScreenReviewType
 from litprism.screen.screener import Screener
-from services import activity, quota, sample, spotcheck
+from services import activity, quota, rate_limit, sample, spotcheck
 from services.exclusion import suggest_reason
 from services.label_check import (
     LabelRow,
@@ -161,6 +161,9 @@ def _with_daily_calls(run: ScreeningRun) -> ScreeningRunOut:
     """The run as the API returns it, plus today's AI call count (and what is left)."""
     out = ScreeningRunOut.model_validate(run)
     out.daily_calls_used, out.daily_calls_left = quota.daily_calls()
+    out.estimated_calls = max(run.total_articles - run.screened_count, 0)
+    out.expected_minutes = rate_limit.expected_minutes(out.estimated_calls, settings.llm_model)
+    out.rpm_limit = rate_limit.rpm_for_model(settings.llm_model)
     return out
 
 
