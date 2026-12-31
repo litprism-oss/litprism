@@ -367,4 +367,4 @@ async def test_ai_quota_endpoint_reports_calls_left(client, monkeypatch):
     monkeypatch.setattr(quota, "calls_used", lambda model=None: 460)
     monkeypatch.setattr(settings, "llm_daily_limit", 500)
     resp = await client.get("/me/ai-quota")
-    assert resp.json() == {"daily_calls_used": 460, "daily_calls_left": 40}
+    assert resp.json() == {"daily_calls_used": 460, "daily_calls_left": 40, "rpm_limit": None}
