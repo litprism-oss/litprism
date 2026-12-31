@@ -26,6 +26,7 @@ import type {
   MethodsText,
   ReadinessItem,
   CriteriaOut,
+  CriteriaCheckOut,
   CriteriaCreate,
   StaleCountOut,
   ScreeningRunOut,
@@ -120,6 +121,8 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(body),
       }),
+    criteriaCheck: (slug: string) =>
+      request<CriteriaCheckOut>(`/benchmarks/${slug}/criteria-check`, { method: 'POST' }),
     compare: () => request<BenchmarkCompareRow[]>('/benchmarks/compare'),
     resume: (runId: string) =>
       request<BenchmarkRunOut>(`/benchmarks/runs/${runId}/resume`, { method: 'POST' }),
@@ -255,6 +258,10 @@ export const api = {
       request<CriteriaOut>(`/projects/${projectId}/criteria`),
     history: (projectId: string) =>
       request<CriteriaOut[]>(`/projects/${projectId}/criteria/history`),
+    getCheck: (projectId: string) =>
+      request<CriteriaCheckOut>(`/projects/${projectId}/criteria/check`),
+    runCheck: (projectId: string) =>
+      request<CriteriaCheckOut>(`/projects/${projectId}/criteria/check`, { method: 'POST' }),
     staleCount: (projectId: string) =>
       request<StaleCountOut>(`/projects/${projectId}/screening/stale-count`),
     create: (projectId: string, body: CriteriaCreate) =>

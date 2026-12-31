@@ -246,6 +246,31 @@ class CriteriaOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class CriteriaOptionOut(BaseModel):
+    label: str
+    rewrite: str
+
+
+class CriteriaIssueOut(BaseModel):
+    criterion: str
+    kind: str
+    question: str
+    options: list[CriteriaOptionOut]
+    severity: str
+
+
+class CriteriaCheckOut(BaseModel):
+    """Result of a criteria check; id/criteria_id/created_at are None when not stored
+    (benchmarks)."""
+
+    id: str | None = None
+    criteria_id: str | None = None
+    issues: list[CriteriaIssueOut]
+    model_used: str
+    created_at: datetime | None = None
+    model_config = ConfigDict(from_attributes=True)
+
+
 class StaleCountOut(BaseModel):
     project_id: str
     active_criteria_version: int

@@ -267,6 +267,26 @@ class Criteria(Base):
     screening_runs: Mapped[list["ScreeningRun"]] = relationship(back_populates="criteria")
 
 
+class CriteriaCheck(Base):
+    """The stored result of one AI criteria check, for one criteria version."""
+
+    __tablename__ = "criteria_checks"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    project_id: Mapped[str] = mapped_column(
+        String, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    criteria_id: Mapped[str] = mapped_column(
+        String, ForeignKey("criteria.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    issues: Mapped[list] = mapped_column(JSON, nullable=False)
+    model_used: Mapped[str] = mapped_column(String, nullable=False)
+    prompt_version: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class ScreeningResult(Base):
     __tablename__ = "screening_results"
     # One result per article, criteria version and stage, however many runs or retries.

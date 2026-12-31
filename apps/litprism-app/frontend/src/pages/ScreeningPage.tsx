@@ -1,8 +1,9 @@
+import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ListChecks } from 'lucide-react'
 import { useScreeningRuns } from '@/hooks/useScreening'
 import { useSearchProgress } from '@/hooks/useSearchProgress'
-import { useCriteria, useCriteriaHistory } from '@/hooks/useCriteria'
+import { useCriteria, useCriteriaCheck, useCriteriaHistory } from '@/hooks/useCriteria'
 import { useStaleCount } from '@/hooks/useCriteria'
 import { PageHeader } from '@/components/common/PageHeader'
 import { Banner } from '@/components/common/Banner'
@@ -20,6 +21,8 @@ export function ScreeningPage() {
   const { data: history } = useCriteriaHistory(projectId)
   const { data: stale } = useStaleCount(projectId)
   const { events } = useSearchProgress(projectId)
+  const { data: check, isSuccess: checkLoaded } = useCriteriaCheck(projectId, active?.id)
+  const [skipCheck, setSkipCheck] = useState(false)
 
   const screeningEvents = events.filter(
     (e) =>
@@ -62,6 +65,24 @@ export function ScreeningPage() {
         <ScreeningProgress projectId={projectId} run={latest} events={screeningEvents} criteriaVersion={version} />
       ) : (
         <div className="space-y-4">
+          {!latest && active && checkLoaded && check === null && !skipCheck && (
+            <Banner
+              tone="info"
+              title="Check your criteria for unclear wording first?"
+              action={
+                <span className="flex gap-2">
+                  <Button asChild size="sm">
+                    <Link to={`/projects/${projectId}/criteria?check=1`}>Check now</Link>
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setSkipCheck(true)}>
+                    Skip
+                  </Button>
+                </span>
+              }
+            >
+              It often prevents missed studies.
+            </Banner>
+          )}
           {!latest && (
             <Banner
               tone="info"
