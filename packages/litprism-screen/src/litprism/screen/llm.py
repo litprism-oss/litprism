@@ -175,14 +175,62 @@ def _provider_kwargs(config: LLMConfig, prompt: str) -> dict:
     }
 
 
-# asyncio.TimeoutError is intentionally not retried.
-# A timeout means the provider is hanging, not rate-limiting.
-# Retrying a hang would block this semaphore slot for up to
-# 6 × 60 s = 6 minutes. Let it surface as ScreeningError immediately.
+_DEFAULT_TIMEOUT_OPENAI = 60.0
+_DEFAULT_TIMEOUT_GEMINI = 90.0
+_DEFAULT_TIMEOUT_THINKING = 180.0  # gemma-* and *-pro models reason at length before answering
+
+
+def _timeout_overrides() -> dict[str, float]:
+    raw = os.environ.get("LLM_TIMEOUT_LIMITS", "").strip()
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out: dict[str, float] = {}
+    for key, value in data.items():
+        try:
+            seconds = float(value)
+        except (TypeError, ValueError):
+            continue
+        if seconds > 0:
+            out[str(key)] = seconds
+    return out
+
+
 def _get_timeout(config: LLMConfig) -> float:
+    """Seconds one attempt may take.
+
+    LLM_TIMEOUT_LIMITS (JSON, model -> seconds) wins for a listed model, then LLM_TIMEOUT, then
+    the default for the model family. A timeout is retried once (see _call_with_retry); other
+    transient errors use the normal retry schedule.
+    """
     if isinstance(config, OllamaConfig):
         return config.timeout
-    return 60.0
+    model = str(getattr(config, "model", "") or "")
+    overrides = _timeout_overrides()
+    if model in overrides:
+        return overrides[model]
+    single = os.environ.get("LLM_TIMEOUT", "").strip()
+    if single:
+        try:
+            value = float(single)
+        except ValueError:
+            value = 0.0
+        if value > 0:
+            return value
+    name = model.split("/")[-1].lower()
+    if name.startswith("gemma-") or "-pro" in name:
+        return _DEFAULT_TIMEOUT_THINKING
+    if name.startswith("gemini"):
+        return _DEFAULT_TIMEOUT_GEMINI
+    return _DEFAULT_TIMEOUT_OPENAI
+
+
+_TIMEOUT_ATTEMPTS = 2  # one try plus one retry
 
 
 _RETRY_ATTEMPTS = 6
@@ -296,7 +344,8 @@ def call_budget(config: LLMConfig) -> float:
     Each attempt is already bounded by _get_timeout(); this is only the outer safety net.
     """
     attempts, waits = _RETRY_ATTEMPTS, _RETRY_ATTEMPTS - 1
-    budget = _get_timeout(config) * attempts + _MAX_RATE_LIMIT_WAIT * waits + 5
+    tries = attempts + _TIMEOUT_ATTEMPTS - 1  # a timeout gets one extra attempt
+    budget = _get_timeout(config) * tries + _MAX_RATE_LIMIT_WAIT * waits + 5
     if rpm_for_config(config) is not None:
         budget += _WINDOW_SECONDS * attempts  # each attempt may first wait for a pacing slot
     return budget
@@ -427,7 +476,15 @@ async def _call_with_retry(kwargs: dict, timeout: float) -> str:
     await _pace(kwargs.get("model"))
     _observe_call(kwargs.get("model"))
     try:
-        response = await asyncio.wait_for(litellm.acompletion(**kwargs), timeout=timeout)
+        response = None
+        for timeout_try in range(_TIMEOUT_ATTEMPTS):
+            try:
+                response = await asyncio.wait_for(litellm.acompletion(**kwargs), timeout=timeout)
+                break
+            except TimeoutError:
+                if timeout_try == _TIMEOUT_ATTEMPTS - 1:
+                    raise
+        assert response is not None
     except Exception as exc:
         if is_daily_quota(exc) and not isinstance(exc, DailyQuotaExceeded):
             raise DailyQuotaExceeded(

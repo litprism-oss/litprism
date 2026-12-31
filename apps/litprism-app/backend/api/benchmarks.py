@@ -131,6 +131,7 @@ async def compare_benchmarks(_: CurrentUser, db: DB) -> list[BenchmarkCompareRow
                 duration_seconds=run.duration_seconds,
                 excluded_from_scoring=run.excluded_from_scoring,
                 escalation_model=run.escalation_model,
+                repeats=run.repeats or 1,
                 escalated=run.escalated,
                 escalated_share=(
                     round(run.escalated / abstracts[ds.id], 4)
@@ -153,6 +154,10 @@ async def start_benchmark(
     body = body or BenchmarkRunIn()
     strategy = get_strategy(body.strategy)
     if body.mode == "batch":
+        if body.repeats > 1:
+            raise HTTPException(
+                status_code=422, detail="Repeated runs are not available as a batch."
+            )
         if settings.llm_provider != "gemini":
             raise HTTPException(status_code=422, detail="Batch needs a Gemini model.")
         if body.strategy in ESCALATION_STRATEGIES:
@@ -207,7 +212,9 @@ async def start_benchmark(
         model=model,
         escalation_model=escalation_model,
         mode=body.mode,
+        repeats=body.repeats,
     )
+    run.total = ds.record_count * body.repeats
     db.add(run)
     await db.commit()
     await db.refresh(run)
@@ -216,7 +223,7 @@ async def start_benchmark(
     else:
         run_benchmark.delay(run.id)
     out = BenchmarkRunOut.model_validate(run)
-    out.estimated_calls = (with_abstract or 0) * strategy.calls_per_record
+    out.estimated_calls = (with_abstract or 0) * strategy.calls_per_record * body.repeats
     out.daily_calls_used, out.daily_calls_left = quota.daily_calls(model)
     out.expected_minutes = rate_limit.expected_minutes(out.estimated_calls, model)
     out.rpm_limit = rate_limit.rpm_for_model(model)

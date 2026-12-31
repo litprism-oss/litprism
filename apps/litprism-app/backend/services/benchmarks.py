@@ -90,5 +90,50 @@ def score(
     }
 
 
+_RANGE_KEYS = ("recall", "precision", "work_saved")
+
+
+def missed_ids(results: list, labels: dict[str, bool]) -> list[str]:
+    """Ids of relevant records the screen excluded."""
+    return [r.article_id for r in results if labels[r.article_id] and r.decision == "exclude"]
+
+
+def aggregate(
+    passes: list[dict], pass_missed: list[list[str]], titles: dict[str, str] | None = None
+) -> dict:
+    """The mean of the passes' metrics, plus min and max of recall, precision and work saved,
+    and the records missed in some passes but not all (where the model is unstable)."""
+    titles = titles or {}
+    first = passes[0]
+    out = dict(first)
+    for key, value in first.items():
+        values = [p.get(key) for p in passes]
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            continue
+        nums = [v for v in values if isinstance(v, int | float)]
+        if len(nums) == len(passes) and len(set(nums)) > 1:
+            mean = sum(nums) / len(nums)
+            out[key] = round(mean, 4) if isinstance(value, float) else round(mean, 1)
+    for key in _RANGE_KEYS:
+        nums = [p[key] for p in passes if isinstance(p.get(key), int | float)]
+        out[f"{key}_min"] = min(nums) if nums else None
+        out[f"{key}_max"] = max(nums) if nums else None
+    counts: dict[str, int] = {}
+    for ids in pass_missed:
+        for rid in set(ids):
+            counts[rid] = counts.get(rid, 0) + 1
+    n = len(passes)
+    out["passes"] = n
+    out["unstable_records"] = sorted(
+        (
+            {"title": titles.get(rid, ""), "missed_in": c, "passes": n}
+            for rid, c in counts.items()
+            if c < n
+        ),
+        key=lambda d: (-d["missed_in"], d["title"]),
+    )
+    return out
+
+
 def as_article(rec: BenchmarkRecord) -> SimpleNamespace:
     return SimpleNamespace(id=rec.id, title=rec.title, abstract=rec.abstract)

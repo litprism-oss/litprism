@@ -679,6 +679,8 @@ class BenchmarkRunOut(BaseModel):
     daily_calls_left: int | None = None
     expected_minutes: float | None = None  # set when a run is started
     rpm_limit: int | None = None  # the model's requests per minute; None = unpaced
+    repeats: int = 1
+    repeat_metrics: list[dict] | None = None
 
     model_config = {"from_attributes": True}
 
@@ -691,6 +693,8 @@ class BenchmarkRunIn(BaseModel):
     # The stronger model for the escalation strategies; ignored by the others.
     escalation_model: str | None = Field(default=None, max_length=200)
     mode: Literal["live", "batch"] = "live"
+    # Screen the dataset this many times and report the mean (min-max).
+    repeats: int = Field(default=1, ge=1, le=5)
 
 
 class BenchmarkCompareRow(BaseModel):
@@ -709,6 +713,7 @@ class BenchmarkCompareRow(BaseModel):
     escalation_model: str | None = None
     escalated: int | None = None  # records sent to the stronger model
     escalated_share: float | None = None  # of the records with an abstract
+    repeats: int = 1
 
 
 class BenchmarkDatasetOut(BaseModel):

@@ -549,6 +549,16 @@ export interface BenchmarkMetrics {
   kept?: number
   uncertain?: number
   missed_records?: { title: string; reasoning: string }[]
+  /** Repeated runs: `recall` etc. are the mean; these are the spread over the passes. */
+  recall_min?: number | null
+  recall_max?: number | null
+  precision_min?: number | null
+  precision_max?: number | null
+  work_saved_min?: number | null
+  work_saved_max?: number | null
+  passes?: number
+  /** Relevant records missed in some passes but not all. */
+  unstable_records?: { title: string; missed_in: number; passes: number }[]
 }
 
 /** `GET /me/ai-quota`: AI calls counted today, and left when the daily limit is known. */
@@ -592,6 +602,9 @@ export interface BenchmarkRunOut {
   /** Set when a run is started. */
   expected_minutes: number | null
   rpm_limit: number | null
+  repeats: number
+  /** Metrics of each pass when repeats > 1. */
+  repeat_metrics: BenchmarkMetrics[] | null
 }
 
 export type BenchmarkStrategy =
@@ -607,6 +620,8 @@ export interface BenchmarkRunIn {
   model: string | null
   escalation_model: string | null
   mode?: RunMode
+  /** Screen the dataset this many times (1-5). */
+  repeats?: number
 }
 
 export interface BenchmarkCompareRow {
@@ -625,6 +640,7 @@ export interface BenchmarkCompareRow {
   escalation_model: string | null
   escalated: number | null
   escalated_share: number | null
+  repeats: number
 }
 
 export interface BenchmarkDatasetOut {

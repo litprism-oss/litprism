@@ -182,11 +182,61 @@ async def test_jitter_stays_within_25_percent(sleeps):
     assert 0.75 <= llm._jitter() <= 1.25
 
 
-async def test_timeouts_are_not_retried(sleeps):
+async def test_a_timeout_is_retried_once_then_fails(sleeps):
     mock = AsyncMock(side_effect=TimeoutError())
     with patch.object(llm.litellm, "acompletion", mock), pytest.raises(TimeoutError):
         await _call_with_retry({}, 60)
-    assert mock.await_count == 1
+    assert mock.await_count == 2
+
+
+async def test_one_timeout_then_success_returns_the_result(sleeps):
+    mock = AsyncMock(side_effect=[TimeoutError(), _ok("fine")])
+    with patch.object(llm.litellm, "acompletion", mock):
+        assert await _call_with_retry({}, 60) == "fine"
+    assert mock.await_count == 2
+
+
+async def test_a_503_after_a_timeout_still_uses_the_normal_schedule(sleeps):
+    err = RuntimeError("503 This model is currently experiencing high demand")
+    mock = AsyncMock(side_effect=[err, TimeoutError(), _ok("ok")])
+    with patch.object(llm.litellm, "acompletion", mock):
+        assert await _call_with_retry({}, 60) == "ok"
+    assert sleeps == [2.0]
+
+
+@pytest.fixture
+def clean_timeout_env(monkeypatch):
+    monkeypatch.delenv("LLM_TIMEOUT", raising=False)
+    monkeypatch.delenv("LLM_TIMEOUT_LIMITS", raising=False)
+    return monkeypatch
+
+
+@pytest.mark.parametrize(
+    ("model", "seconds"),
+    [
+        ("gemma-4-31b-it", 180.0),
+        ("gemini-3-pro-preview", 180.0),
+        ("gemini-2.5-flash", 90.0),
+    ],
+)
+def test_gemini_timeout_defaults(clean_timeout_env, model, seconds):
+    assert llm._get_timeout(GeminiConfig(api_key="k", model=model)) == seconds
+
+
+def test_openai_and_ollama_timeouts(clean_timeout_env):
+    assert llm._get_timeout(OpenAIConfig(api_key="k")) == 60.0
+    assert llm._get_timeout(OllamaConfig(timeout=45)) == 45.0
+
+
+def test_timeout_env_overrides(clean_timeout_env):
+    cfg = GeminiConfig(api_key="k", model="gemma-4-31b-it")
+    clean_timeout_env.setenv("LLM_TIMEOUT", "120")
+    assert llm._get_timeout(cfg) == 120.0
+    clean_timeout_env.setenv("LLM_TIMEOUT_LIMITS", '{"gemma-4-31b-it": 240, "other": 10}')
+    assert llm._get_timeout(cfg) == 240.0
+    assert llm._get_timeout(GeminiConfig(api_key="k", model="gemini-2.5-flash")) == 120.0
+    clean_timeout_env.setenv("LLM_TIMEOUT_LIMITS", "not json")
+    assert llm._get_timeout(cfg) == 120.0
 
 
 # --- the outer guard must leave room for those waits ---------------------------------------

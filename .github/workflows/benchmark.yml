@@ -21,6 +21,9 @@ on:
       model:
         description: Model for the strategies comparison (empty = LLM_MODEL)
         default: ""
+      repeats:
+        description: Screen each dataset this many times (1-5); the report shows mean (min-max)
+        default: "1"
 
 permissions:
   contents: read
@@ -43,12 +46,13 @@ jobs:
           LLM_MODEL: ${{ vars.LLM_MODEL }}
           STRATEGIES: ${{ inputs.strategies }}
           MODEL: ${{ inputs.model }}
+          REPEATS: ${{ inputs.repeats }}
         run: |
           list="$STRATEGIES"
           if [[ "$list" == "all" ]]; then list="baseline,two-pass,per-criterion,few-shot"; fi
           uv run --package litprism-screen python -m litprism.screen.compare \
             apps/litprism-app/backend/services/benchmark_data/*.json \
-            --strategies "$list" --model "$MODEL" --out report.md
+            --strategies "$list" --model "$MODEL" --repeats "${REPEATS:-1}" --out report.md
           cat report.md >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the report
         if: ${{ inputs.strategies != '' }}
