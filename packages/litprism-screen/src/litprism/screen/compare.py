@@ -40,6 +40,8 @@ class Row:
     calls: int
     seconds: float
     held_out: int
+    # Metrics of every pass when --repeats > 1 (``metrics`` is then the first pass).
+    passes: list[Metrics] | None = None
 
 
 async def run_one(
@@ -83,6 +85,16 @@ def markdown(rows: list[Row]) -> str:
         ]
         for r in (x for x in rows if x.dataset == name):
             m = r.metrics
+            if r.passes and len(r.passes) > 1:
+                ps = r.passes
+                lines.append(
+                    f"| {r.strategy} | {r.model} | {_range([p.recall for p in ps])} | "
+                    f"{_range([p.precision for p in ps])} | "
+                    f"{_range([p.work_saved for p in ps])} | "
+                    f"{sum(p.errors for p in ps) / len(ps):.1f} | {r.calls} | "
+                    f"{r.seconds:.0f} s | {r.held_out} |"
+                )
+                continue
             lines.append(
                 f"| {r.strategy} | {r.model} | {pct(m.recall)} | {pct(m.precision)} | "
                 f"{pct(m.work_saved)} | {m.errors} | {r.calls} | {r.seconds:.0f} s | "
@@ -91,9 +103,20 @@ def markdown(rows: list[Row]) -> str:
         lines.append("")
     lines.append(
         "Recall matters most: a missed study cannot be found again later. "
-        "'Left out' = few-shot example records, not scored."
+        "'Left out' = few-shot example records, not scored. "
+        "With repeats, each score is mean (min–max) over the passes."
     )
     return "\n".join(lines)
+
+
+def _range(values: list[float | None]) -> str:
+    nums = [v for v in values if v is not None]
+    if not nums:
+        return "n/a"
+    mean = sum(nums) / len(nums)
+    if len(nums) == 1:
+        return f"{mean * 100:.1f}%"
+    return f"{mean * 100:.1f}% ({min(nums) * 100:.1f}–{max(nums) * 100:.1f})"
 
 
 async def _main(args: argparse.Namespace) -> str:
@@ -109,7 +132,15 @@ async def _main(args: argparse.Namespace) -> str:
         ]
         criteria = Criteria(**data["criteria"])
         for s in strategies:
-            rows.append(await run_one(data["name"], records, criteria, s, args.model or None))
+            passes = [
+                await run_one(data["name"], records, criteria, s, args.model or None)
+                for _ in range(args.repeats)
+            ]
+            row = passes[0]
+            row.passes = [p.metrics for p in passes]
+            row.calls = sum(p.calls for p in passes)
+            row.seconds = sum(p.seconds for p in passes)
+            rows.append(row)
     return markdown(rows)
 
 
@@ -118,6 +149,13 @@ def main() -> None:
     ap.add_argument("datasets", nargs="+", type=Path)
     ap.add_argument("--strategies", default=",".join(STRATEGY_NAMES))
     ap.add_argument("--model", default="")
+    ap.add_argument(
+        "--repeats",
+        type=int,
+        default=1,
+        choices=range(1, 6),
+        help="screen each dataset this many times and report mean (min-max)",
+    )
     ap.add_argument("--out", type=Path, help="also write the Markdown report here")
     args = ap.parse_args()
     report = asyncio.run(_main(args))

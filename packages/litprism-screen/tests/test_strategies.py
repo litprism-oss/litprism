@@ -281,6 +281,20 @@ async def test_compare_report_is_a_markdown_table():
     assert row.calls == 8
 
 
+async def test_compare_repeats_report_mean_and_range():
+    from litprism.screen import compare
+    from litprism.screen.benchmark import Metrics
+
+    def m(recall):
+        return Metrics(10, 5, 0, recall, 0.5, 0.5, 0.4, 1)
+
+    row = compare.Row(
+        "Demo", "baseline", "x", m(0.8), 30, 3.0, 0, passes=[m(0.72), m(0.8), m(0.85)]
+    )
+    report = compare.markdown([row])
+    assert "79.0% (72.0–85.0)" in report and "mean (min–max)" in report
+
+
 # --- escalation ---------------------------------------------------------------------------
 
 

@@ -12,8 +12,10 @@ import { isDailyPause, pausedMessage, preRunWarning } from '@/lib/quota'
 import {
   STRATEGIES,
   bestBalanceKey,
+  REPEAT_OPTIONS,
   estimatedCalls,
   formatDuration,
+  formatRange,
   groupByDataset,
   isEscalation,
   rowKey,
@@ -55,8 +57,9 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
   const [stronger, setStronger] = useState('')
   const { data: me } = useMe()
   const [mode, setMode] = useState<RunMode>('live')
+  const [repeats, setRepeats] = useState(1)
   const info = STRATEGIES.find((s) => s.value === strategy)!
-  const calls = estimatedCalls(ds.records_with_abstract, strategy)
+  const calls = estimatedCalls(ds.records_with_abstract, strategy, repeats)
   const escalating = isEscalation(strategy)
   const strongerModel = stronger.trim() || ds.default_escalation_model || ''
   const run = ds.latest_run
@@ -160,9 +163,9 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
       {m && (
         <>
           <div className="grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-2">
-            <Metric label="Recall" value={pct(m.recall)} hint="Of the relevant records, how many the AI kept. Higher is safer." />
-            <Metric label="Precision" value={pct(m.precision)} hint="Of the records the AI kept, how many were really relevant." />
-            <Metric label="Work saved" value={pct(m.work_saved)} hint="Share of records the AI set aside, so nobody has to read them." />
+            <Metric label="Recall" value={formatRange(m.recall, m.recall_min, m.recall_max, run?.repeats ?? 1)} hint="Of the relevant records, how many the AI kept. Higher is safer." />
+            <Metric label="Precision" value={formatRange(m.precision, m.precision_min, m.precision_max, run?.repeats ?? 1)} hint="Of the records the AI kept, how many were really relevant." />
+            <Metric label="Work saved" value={formatRange(m.work_saved, m.work_saved_min, m.work_saved_max, run?.repeats ?? 1)} hint="Share of records the AI set aside, so nobody has to read them." />
           </div>
 
           <div className="rounded-lg bg-muted p-3 text-[13px] leading-[1.7]">
@@ -186,6 +189,47 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
                   <li key={r.title}>
                     <span className="font-semibold">{r.title}</span>
                     {r.reasoning && <span className="text-text-2"> — AI reason: {r.reasoning}</span>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {run && run.repeats > 1 && run.repeat_metrics && (
+            <div>
+              <h3 className="mb-1.5 text-[13px] font-semibold">Each pass</h3>
+              <table className="w-full max-w-md text-left text-xs">
+                <thead className="text-text-2">
+                  <tr>
+                    <th className="py-1 pr-2 font-medium">Pass</th>
+                    <th className="px-2 font-medium">Recall</th>
+                    <th className="px-2 font-medium">Precision</th>
+                    <th className="px-2 font-medium">Work saved</th>
+                    <th className="px-2 font-medium">Errors</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {run.repeat_metrics.map((p, i) => (
+                    <tr key={i} className="border-t border-line">
+                      <td className="py-1 pr-2">{i + 1}</td>
+                      <td className="px-2 tabular-nums">{pct(p.recall)}</td>
+                      <td className="px-2 tabular-nums">{pct(p.precision)}</td>
+                      <td className="px-2 tabular-nums">{pct(p.work_saved)}</td>
+                      <td className="px-2 tabular-nums">{p.errors}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {(m.unstable_records?.length ?? 0) > 0 && (
+            <div>
+              <h3 className="mb-1.5 text-[13px] font-semibold">Missed in some passes, not others</h3>
+              <p className="mb-1 text-xs text-text-2">These records show where the model is unstable.</p>
+              <ul className="flex list-disc flex-col gap-1 pl-5 text-xs">
+                {m.unstable_records!.map((r) => (
+                  <li key={r.title}>
+                    <span className="font-semibold">{r.title}</span>
+                    <span className="text-text-2"> — missed in {r.missed_in} of {r.passes} passes</span>
                   </li>
                 ))}
               </ul>
@@ -243,6 +287,26 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
         />
       </div>
 
+      <label className="flex flex-col gap-1 text-[13px] sm:max-w-xs">
+        <span className="font-semibold">Repeat</span>
+        <select
+          className="min-h-11 rounded-lg border border-line-strong bg-surface px-2 text-sm text-ink"
+          value={mode === 'batch' ? 1 : repeats}
+          onChange={(e) => setRepeats(Number(e.target.value))}
+          disabled={running || mode === 'batch'}
+        >
+          {REPEAT_OPTIONS.map((n) => (
+            <option key={n} value={n}>
+              {n === 1 ? '1 time' : `${n} times`}
+            </option>
+          ))}
+        </select>
+        <span className="text-xs text-text-2">
+          Repeating shows how much results vary between runs. 3 is a good default for comparing strategies.
+          {mode === 'batch' && ' Not available for batch runs.'}
+        </span>
+      </label>
+
       <RunModeChoice
         value={mode}
         onChange={setMode}
@@ -261,6 +325,7 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
               model: model.trim() || null,
               escalation_model: escalating ? strongerModel || null : null,
               mode: me?.batch_supported && !escalating ? mode : 'live',
+              repeats: mode === 'batch' && me?.batch_supported && !escalating ? 1 : repeats,
             },
             { onError: (e) => toast.error(e.message) },
           )
@@ -298,8 +363,9 @@ function CompareSection({ anyRunning }: { anyRunning: boolean }) {
         <h2 className="text-base font-semibold">Compare strategies</h2>
         <p className="text-xs text-text-2">
           Recall matters most: a missed study cannot be found again later. &quot;Best balance&quot; is the
-          best recall among strategies that set aside at least 30% of the records. Nothing is adopted
-          automatically.
+          best recall among strategies that set aside at least 30% of the records. For repeated runs the
+          scores are mean (min–max) and the lowest recall of any pass is used, to be conservative.
+          Nothing is adopted automatically.
         </p>
       </div>
       {groups.map((g) => {
@@ -327,15 +393,16 @@ function CompareSection({ anyRunning }: { anyRunning: boolean }) {
                       <span className="font-semibold">
                         {rowLabel(r)}
                       </span>
+                      {r.repeats <= 1 && <span className="ml-2 text-text-2">1 run</span>}
                       {best === rowKey(r) && (
                         <span className="ml-2 rounded-full bg-primary/10 px-2 py-0.5 font-semibold text-primary">
                           Best balance
                         </span>
                       )}
                     </td>
-                    <td className="px-2 tabular-nums">{pct(r.metrics.recall)}</td>
-                    <td className="px-2 tabular-nums">{pct(r.metrics.precision)}</td>
-                    <td className="px-2 tabular-nums">{pct(r.metrics.work_saved)}</td>
+                    <td className="px-2 tabular-nums">{formatRange(r.metrics.recall, r.metrics.recall_min, r.metrics.recall_max, r.repeats)}</td>
+                    <td className="px-2 tabular-nums">{formatRange(r.metrics.precision, r.metrics.precision_min, r.metrics.precision_max, r.repeats)}</td>
+                    <td className="px-2 tabular-nums">{formatRange(r.metrics.work_saved, r.metrics.work_saved_min, r.metrics.work_saved_max, r.repeats)}</td>
                     <td className="px-2 tabular-nums">{r.metrics.errors}</td>
                     <td className="px-2 tabular-nums">{r.calls.toLocaleString()}</td>
                     <td className="px-2 tabular-nums">{sentToStronger(r)}</td>

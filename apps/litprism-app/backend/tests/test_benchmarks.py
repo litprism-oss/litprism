@@ -448,3 +448,97 @@ async def test_task_writes_progress_at_throttled_and_stops_when_failed(db):
         await task._run(run.id)
     await db.refresh(run)
     assert run.status == "failed" and run.error == "Timed out"
+
+
+async def test_start_with_repeats_multiplies_the_estimate(client, db):
+    await seed_datasets(db)
+    slug = (await client.get("/benchmarks")).json()[0]["slug"]
+    with patch("api.benchmarks.run_benchmark.delay"):
+        one = (await client.post(f"/benchmarks/{slug}/run")).json()
+        run = await db.get(BenchmarkRun, one["id"])
+        run.status = "failed"
+        await db.commit()
+        three = await client.post(f"/benchmarks/{slug}/run", json={"repeats": 3})
+    assert three.status_code == 202, three.text
+    body = three.json()
+    assert body["repeats"] == 3 and body["total"] == 3 * one["total"]
+    assert body["estimated_calls"] == 3 * one["estimated_calls"]
+
+
+async def test_repeats_must_be_1_to_5_and_not_batch(client, db):
+    await seed_datasets(db)
+    slug = (await client.get("/benchmarks")).json()[0]["slug"]
+    assert (await client.post(f"/benchmarks/{slug}/run", json={"repeats": 6})).status_code == 422
+    assert (await client.post(f"/benchmarks/{slug}/run", json={"repeats": 0})).status_code == 422
+    resp = await client.post(f"/benchmarks/{slug}/run", json={"mode": "batch", "repeats": 2})
+    assert resp.status_code == 422
+
+
+async def test_task_repeats_the_dataset_and_reports_mean_min_max(db):
+    await seed_datasets(db)
+    ds = (await db.execute(select(BenchmarkDataset).limit(1))).scalar_one()
+    run = BenchmarkRun(dataset_id=ds.id, status="pending", total=ds.record_count * 3, repeats=3)
+    db.add(run)
+    await db.commit()
+    seen = {"calls": 0}
+    per_pass = ds.record_count // 10  # chunks of 10 records
+
+    async def fake_batch(articles, criteria, stage):
+        # Pass 0 and 2 keep everything; pass 1 excludes everything.
+        keep = (seen["calls"] // per_pass) != 1
+        seen["calls"] += 1
+        out = [
+            ScreeningResult(
+                article_id=a.id,
+                decision="include" if keep else "exclude",
+                confidence=0.9,
+                reasoning="x",
+                criteria_hits=[],
+                model_used="fake-model",
+                llm_provider="fake",
+                stage="abstract",
+                screened_at=datetime.now(UTC),
+            )
+            for a in articles
+        ]
+        return out, []
+
+    screener = MagicMock()
+    screener.calls = 450
+    screener.ascreen_batch = fake_batch
+    from tasks import benchmark as task
+
+    with (
+        patch("litprism.screen.screener.Screener.from_env", return_value=screener),
+        patch("db.engine.AsyncSessionLocal", return_value=_Ctx(db)),
+    ):
+        await task._run(run.id)
+
+    await db.refresh(run)
+    assert run.status == "completed", run.error
+    assert run.processed == run.total == 450
+    assert [m["recall"] for m in run.repeat_metrics] == [1.0, 0.0, 1.0]
+    m = run.metrics
+    assert m["recall"] == round(2 / 3, 4) and m["recall_min"] == 0.0 and m["recall_max"] == 1.0
+    assert m["passes"] == 3
+    # Every relevant record was missed in exactly one of three passes.
+    assert len(m["unstable_records"]) == ds.relevant_count
+    assert {u["missed_in"] for u in m["unstable_records"]} == {1}
+
+
+async def test_compare_row_carries_repeats(client, db):
+    await seed_datasets(db)
+    ds = (await db.execute(select(BenchmarkDataset).limit(1))).scalar_one()
+    db.add(
+        BenchmarkRun(
+            dataset_id=ds.id,
+            status="completed",
+            model_used="m1",
+            repeats=3,
+            metrics={"recall": 0.8, "recall_min": 0.7, "recall_max": 0.85},
+            completed_at=datetime(2026, 12, 2, tzinfo=UTC),
+        )
+    )
+    await db.commit()
+    row = (await client.get("/benchmarks/compare")).json()[0]
+    assert row["repeats"] == 3 and row["metrics"]["recall_min"] == 0.7

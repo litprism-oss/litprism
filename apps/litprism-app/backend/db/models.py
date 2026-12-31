@@ -541,6 +541,10 @@ class BenchmarkRun(Base):
     partial: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # Last time `processed` moved; a live run is stale only after 30 min without progress.
     progress_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Repeated runs: how many passes over the dataset, and each pass's metrics (`metrics` holds
+    # their mean plus min/max).
+    repeats: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    repeat_metrics: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
 
 class Notification(Base):

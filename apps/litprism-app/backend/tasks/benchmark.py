@@ -18,7 +18,7 @@ async def _run(run_id: str) -> None:
     from litprism.screen.models import ScreeningResult
     from litprism.screen.screener import Screener
     from litprism.screen.strategies import StrategyConfig, get_strategy
-    from services.benchmarks import CHUNK, as_article, score
+    from services.benchmarks import CHUNK, aggregate, as_article, missed_ids, score
     from sqlalchemy import select
 
     ds = None
@@ -52,6 +52,11 @@ async def _run(run_id: str) -> None:
             )
             results, error_count, held_out, start = [], 0, set(), 0
             prior_calls, prior_seconds = 0, 0.0
+            repeats = max(run.repeats or 1, 1)
+            pass_metrics: list[dict] = []
+            pass_missed: list[list[str]] = []
+            pass_escalated: list[int] = []
+            first_pass = 0
             if run.partial:  # continuing after a pause at the daily limit: keep what was done
                 results = [ScreeningResult.model_validate(d) for d in run.partial["results"]]
                 error_count = run.partial.get("errors", 0)
@@ -59,43 +64,66 @@ async def _run(run_id: str) -> None:
                 start = run.partial.get("next", 0)
                 prior_calls = run.partial.get("calls", 0)
                 prior_seconds = run.partial.get("seconds", 0.0)
+                pass_metrics = run.partial.get("pass_metrics", [])
+                pass_missed = run.partial.get("pass_missed", [])
+                pass_escalated = run.partial.get("pass_escalated", [])
+                first_pass = run.partial.get("pass", 0)
                 run.partial = None
-            run.status, run.total, run.processed = "running", len(records), start
+            n_records = len(records)
+            run.status, run.total, run.processed = (
+                "running",
+                n_records * repeats,
+                first_pass * n_records + start,
+            )
             run.progress_at = last_progress = datetime.now(UTC)
             run.paused_reason, run.resume_at = None, None
             await db.commit()
+            titles = {r.id: r.title for r in records}
+            all_results: list = []
 
             try:
-                for i in range(start, len(records), CHUNK):
-                    chunk = records[i : i + CHUNK]
-                    try:
-                        out = await strategy.screen(
-                            [as_article(r) for r in chunk], criteria, config=config
-                        )
-                    except DailyQuotaExceeded as quota:
-                        await _pause(
-                            db,
-                            run,
-                            ds,
-                            quota,
-                            (results, error_count, held_out, i),
-                            {
-                                "calls": prior_calls + screener.calls,
-                                "seconds": prior_seconds + time.monotonic() - started,
-                            },
-                        )
-                        return
-                    results.extend(out.results)
-                    error_count += len(out.errors)
-                    held_out |= out.excluded_ids
-                    run.processed = min(i + CHUNK, len(records))
-                    now = datetime.now(UTC)
-                    if (now - last_progress).total_seconds() >= PROGRESS_WRITE_EVERY:
-                        run.progress_at = last_progress = now
-                    await db.commit()
-                    await db.refresh(run)
-                    if run.status != "running":  # expired, failed or cancelled meanwhile: stop
-                        return
+                for pass_no in range(first_pass, repeats):
+                    if pass_no > first_pass:
+                        results, error_count, start = [], 0, 0
+                    for i in range(start, n_records, CHUNK):
+                        chunk = records[i : i + CHUNK]
+                        try:
+                            out = await strategy.screen(
+                                [as_article(r) for r in chunk], criteria, config=config
+                            )
+                        except DailyQuotaExceeded as quota:
+                            await _pause(
+                                db,
+                                run,
+                                ds,
+                                quota,
+                                (results, error_count, held_out, i),
+                                {
+                                    "calls": prior_calls + screener.calls,
+                                    "seconds": prior_seconds + time.monotonic() - started,
+                                    "pass": pass_no,
+                                    "pass_metrics": pass_metrics,
+                                    "pass_missed": pass_missed,
+                                    "pass_escalated": pass_escalated,
+                                },
+                                pass_no * n_records,
+                            )
+                            return
+                        results.extend(out.results)
+                        error_count += len(out.errors)
+                        held_out |= out.excluded_ids
+                        run.processed = pass_no * n_records + min(i + CHUNK, n_records)
+                        now = datetime.now(UTC)
+                        if (now - last_progress).total_seconds() >= PROGRESS_WRITE_EVERY:
+                            run.progress_at = last_progress = now
+                        await db.commit()
+                        await db.refresh(run)
+                        if run.status != "running":  # expired, failed or cancelled: stop
+                            return
+                    pass_metrics.append(score(results, labels, error_count, titles))
+                    pass_missed.append(missed_ids(results, labels))
+                    pass_escalated.append(sum(1 for r in results if r.escalated))
+                    all_results.extend(results)
             finally:
                 usage_sink.reset(token)
             run.calls = prior_calls + screener.calls
@@ -103,17 +131,14 @@ async def _run(run_id: str) -> None:
             if usage.reported:
                 run.input_tokens, run.output_tokens = usage.input_tokens, usage.output_tokens
             run.excluded_from_scoring = len(held_out)
+            results = all_results
             if run.escalation_model:
-                run.escalated = sum(1 for r in results if r.escalated)
+                run.escalated = round(sum(pass_escalated) / max(len(pass_escalated), 1))
 
             if results:
                 run.model_used = results[0].model_used.split(" → ")[0]  # the first model
-            run.metrics = score(
-                results,
-                {r.id: r.label for r in records},
-                error_count,
-                {r.id: r.title for r in records},
-            )
+            run.repeat_metrics = pass_metrics
+            run.metrics = aggregate(pass_metrics, pass_missed, titles)
             run.status = "completed"
         except Exception as exc:  # noqa: BLE001 - surface any failure on the run
             run.status = "failed"
@@ -126,7 +151,7 @@ async def _run(run_id: str) -> None:
 PROGRESS_WRITE_EVERY = 10  # seconds between `progress_at` writes
 
 
-async def _pause(db, run, ds, quota, progress, totals) -> None:
+async def _pause(db, run, ds, quota, progress, totals, processed_before: int = 0) -> None:
     """The AI's daily limit is reached: keep the records scored so far and continue later."""
     from services import quota as quota_service
 
@@ -144,7 +169,7 @@ async def _pause(db, run, ds, quota, progress, totals) -> None:
         "next": next_index,
         **totals,
     }
-    run.processed = next_index
+    run.processed = processed_before + next_index
     await db.commit()
     if run.owner_id:
         await quota_service.notify_paused(

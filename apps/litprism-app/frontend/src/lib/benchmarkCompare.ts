@@ -35,9 +35,31 @@ export function sentToStronger(r: Pick<BenchmarkCompareRow, 'escalated' | 'escal
 /** Minimum share of records set aside for a strategy to count as "Best balance". */
 export const MIN_WORK_SAVED = 0.3
 
-export function estimatedCalls(recordsWithAbstract: number, strategy: BenchmarkStrategy): number {
+export function estimatedCalls(recordsWithAbstract: number, strategy: BenchmarkStrategy, repeats = 1): number {
   const per = STRATEGIES.find((s) => s.value === strategy)?.calls ?? 1
-  return recordsWithAbstract * per
+  return recordsWithAbstract * per * repeats
+}
+
+export const REPEAT_OPTIONS = [1, 3, 5]
+
+const pct1 = (v: number) => `${(v * 100).toFixed(1)}%`
+
+/** "82.8% (72.0–85.1)" when several passes were run, else "82.8%"; "n/a" without a value. */
+export function formatRange(
+  value: number | null | undefined,
+  min: number | null | undefined,
+  max: number | null | undefined,
+  repeats: number,
+): string {
+  if (value == null) return 'n/a'
+  if (repeats <= 1 || min == null || max == null) return pct1(value)
+  return `${pct1(value)} (${(min * 100).toFixed(1)}–${(max * 100).toFixed(1)})`
+}
+
+/** The recall to rank by: the worst pass when the run was repeated (be conservative). */
+export function rankRecall(r: Pick<BenchmarkCompareRow, 'metrics' | 'repeats'>): number | null {
+  const { recall, recall_min } = r.metrics
+  return r.repeats > 1 && recall_min != null ? recall_min : recall
 }
 
 export function rowKey(r: Pick<BenchmarkCompareRow, 'strategy' | 'model' | 'escalation_model'>): string {
@@ -45,16 +67,18 @@ export function rowKey(r: Pick<BenchmarkCompareRow, 'strategy' | 'model' | 'esca
 }
 
 /**
- * The row with the best recall among those that save at least 30 % of the work. Ties go to the
+ * The row with the best recall (the minimum over the passes for repeated runs) among those that
+ * save at least 30 % of the work. Ties go to the
  * row that saves more work. Nothing qualifies -> null. Never auto-adopted: it is only a hint.
  */
 export function bestBalanceKey(rows: BenchmarkCompareRow[]): string | null {
   let best: BenchmarkCompareRow | null = null
   for (const r of rows) {
-    const { recall, work_saved } = r.metrics
+    const recall = rankRecall(r)
+    const { work_saved } = r.metrics
     if (recall == null || work_saved < MIN_WORK_SAVED) continue
-    const b = best?.metrics
-    if (!b || recall > (b.recall ?? 0) || (recall === b.recall && work_saved > b.work_saved)) best = r
+    const bestRecall = best ? rankRecall(best) : null
+    if (!best || recall > (bestRecall ?? 0) || (recall === bestRecall && work_saved > best.metrics.work_saved)) best = r
   }
   return best ? rowKey(best) : null
 }

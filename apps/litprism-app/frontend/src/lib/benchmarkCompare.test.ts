@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bestBalanceKey, estimatedCalls, formatDuration, isEscalation, rowKey, rowLabel, sentToStronger } from '@/lib/benchmarkCompare'
+import { bestBalanceKey, estimatedCalls, formatRange, formatDuration, isEscalation, rowKey, rowLabel, sentToStronger } from '@/lib/benchmarkCompare'
 import type { BenchmarkCompareRow, BenchmarkMetrics } from '@/lib/types'
 
 function row(strategy: BenchmarkCompareRow['strategy'], recall: number | null, work_saved: number): BenchmarkCompareRow {
@@ -7,7 +7,7 @@ function row(strategy: BenchmarkCompareRow['strategy'], recall: number | null, w
   return {
     dataset_slug: 'd', dataset_name: 'D', strategy, model: 'm', run_id: strategy, completed_at: null,
     metrics, calls: 1, input_tokens: null, output_tokens: null, duration_seconds: null, excluded_from_scoring: 0,
-    escalation_model: null, escalated: null, escalated_share: null,
+    escalation_model: null, escalated: null, escalated_share: null, repeats: 1,
   }
 }
 
@@ -25,6 +25,27 @@ describe('bestBalanceKey', () => {
   it('marks nothing when no strategy saves enough work', () => {
     expect(bestBalanceKey([row('baseline', 1, 0.1)])).toBeNull()
     expect(bestBalanceKey([])).toBeNull()
+  })
+})
+
+describe('repeated runs', () => {
+  function repeated(strategy: BenchmarkCompareRow['strategy'], recall: number, min: number, work_saved = 0.5): BenchmarkCompareRow {
+    const r = row(strategy, recall, work_saved)
+    return { ...r, repeats: 3, metrics: { ...r.metrics, recall_min: min, recall_max: 0.99 } }
+  }
+  it('formats mean and range, or just the value for one run', () => {
+    expect(formatRange(0.828, 0.72, 0.851, 3)).toBe('82.8% (72.0–85.1)')
+    expect(formatRange(0.828, 0.72, 0.851, 1)).toBe('82.8%')
+    expect(formatRange(null, null, null, 3)).toBe('n/a')
+  })
+  it('ranks "Best balance" by the minimum recall across passes', () => {
+    // a has the higher mean but a worse worst pass
+    const a = repeated('baseline', 0.95, 0.7)
+    const b = repeated('two-pass', 0.9, 0.88)
+    expect(bestBalanceKey([a, b])).toBe('two-pass|m')
+  })
+  it('multiplies the call estimate by the repeats', () => {
+    expect(estimatedCalls(110, 'two-pass', 3)).toBe(660)
   })
 })
 
