@@ -75,7 +75,7 @@ The canonical product spec is `docs/litprism-spec-v7.md` (local only).
 | feat/running-tasks | — | "Running now" in the notification bell: every running task across reviews (screening, batch, benchmark, full text, search) with progress, ETA and status; ring on the bell | ✅ Built (PR #116) |
 | fix/daily-quota | — | Daily AI limit (Gemini free tier 500/day): stop retrying, pause the run with "continues at 09:00", resume automatically, Try now, notify; stale benchmark task stops; daily call counter and pre-run warning | ✅ Built (PR #117) |
 | fix/slow-model-runs | — | Benchmark runs time out only after 30 min without progress (not 30 min after start), so slow models like Gemma 4 can finish; task stops when marked failed | ✅ Built (PR #118) |
-| fix/rate-pacing | — | Pace AI calls per model under the requests-per-minute limit (shared Redis window across reviews, benchmarks, retries; LLM_RPM / LLM_RPM_LIMITS; default 10 for Gemini), time estimate before a run | 🚧 Building (started 2026-12-31 12:37Z) |
+| fix/rate-pacing | — | Pace AI calls per model under the requests-per-minute limit (shared Redis window across reviews, benchmarks, retries; LLM_RPM / LLM_RPM_LIMITS; default 10 for Gemini), time estimate before a run | ✅ Built (PR #119) |
 ---
 
 
