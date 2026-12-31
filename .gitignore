@@ -26,6 +26,8 @@ docs/*.md
 !docs/litprism-fix-daily-quota.md
 !docs/litprism-fix-slow-model-runs.md
 !docs/litprism-fix-rate-pacing.md
+!docs/litprism-fix-model-timeouts-repeats.md
+!docs/litprism-feat-criteria-check.md
 
 # Environment variables
 .env
