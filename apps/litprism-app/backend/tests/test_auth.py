@@ -513,6 +513,8 @@ PROJECT_ROUTES = [
     ("GET", "/criteria/history"),
     ("GET", "/criteria/1"),
     ("POST", "/criteria"),
+    ("POST", "/criteria/check"),
+    ("GET", "/criteria/check"),
     ("GET", "/screening/stale-count"),
     ("POST", "/screening/preview"),
     ("POST", "/screening/label-check"),
@@ -620,6 +622,7 @@ MEMBER_ONLY_ROUTES = [
     ("POST", "/fulltext/retrieve"),
     ("POST", "/calibration"),
     ("POST", "/calibration/r1/items/i1"),
+    ("POST", "/criteria/check"),
 ]
 
 

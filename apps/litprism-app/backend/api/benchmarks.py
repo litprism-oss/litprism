@@ -7,7 +7,7 @@ from db.models import BenchmarkDataset, BenchmarkRecord, BenchmarkRun
 from dependencies import CurrentUser, Member
 from fastapi import APIRouter, Depends, HTTPException, status
 from litprism.screen.strategies import ESCALATION_STRATEGIES, get_strategy
-from services import quota, rate_limit
+from services import criteria_check, quota, rate_limit
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tasks.batch import submit_batch_benchmark
@@ -18,6 +18,7 @@ from api.schemas import (
     BenchmarkDatasetOut,
     BenchmarkRunIn,
     BenchmarkRunOut,
+    CriteriaCheckOut,
 )
 
 router = APIRouter(prefix="/benchmarks", tags=["benchmarks"])
@@ -142,6 +143,35 @@ async def compare_benchmarks(_: CurrentUser, db: DB) -> list[BenchmarkCompareRow
         )
     out.sort(key=lambda r: (r.dataset_name, r.strategy, r.model or "", r.escalation_model or ""))
     return out
+
+
+@router.post("/{slug}/criteria-check", response_model=CriteriaCheckOut)
+async def check_benchmark_criteria(slug: str, user: Member, db: DB) -> CriteriaCheckOut:
+    """What the criteria check finds in a dataset's published criteria (read-only, not stored)."""
+    ds = (
+        await db.execute(select(BenchmarkDataset).where(BenchmarkDataset.slug == slug))
+    ).scalar_one_or_none()
+    if ds is None:
+        raise HTTPException(status_code=404, detail="Benchmark not found")
+    samples = (
+        (
+            await db.execute(
+                select(BenchmarkRecord.title, BenchmarkRecord.abstract)
+                .where(BenchmarkRecord.dataset_id == ds.id, BenchmarkRecord.abstract.is_not(None))
+                .order_by(func.random())
+                .limit(criteria_check.SAMPLE_COUNT)
+            )
+        )
+        .tuples()
+        .all()
+    )
+    out = await criteria_check.run(
+        review_type=None,
+        inclusion=list(ds.criteria.get("inclusion", [])),
+        exclusion=list(ds.criteria.get("exclusion", [])),
+        samples=[(t, a) for t, a in samples],
+    )
+    return CriteriaCheckOut(issues=[i.model_dump() for i in out.issues], model_used=out.model_used)
 
 
 @router.post("/{slug}/run", response_model=BenchmarkRunOut, status_code=status.HTTP_202_ACCEPTED)
