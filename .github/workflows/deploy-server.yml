@@ -182,6 +182,8 @@ jobs:
           BOOTSTRAP_OWNER_EMAIL: ${{ vars.BOOTSTRAP_OWNER_EMAIL }}
           LLM_CONCURRENCY: ${{ vars.LLM_CONCURRENCY }}
           LLM_DAILY_LIMIT: ${{ vars.LLM_DAILY_LIMIT }}
+          LLM_RPM: ${{ vars.LLM_RPM }}
+          LLM_RPM_LIMITS: ${{ vars.LLM_RPM_LIMITS }}
           API_DOMAIN: api.litprism.org
           TEST_DOMAIN: ${{ vars.SERVER_TEST_DOMAIN }}
           CELERY_MAX_MEMORY_PER_CHILD: "1500000"
