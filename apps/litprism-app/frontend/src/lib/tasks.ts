@@ -18,13 +18,19 @@ export function taskCounts(t: Pick<ActiveTaskOut, 'done' | 'total'>): string | n
 
 /** "about 3 min left", from the rate since the task started. Null while it is too early to say. */
 export function etaLabel(
-  t: Pick<ActiveTaskOut, 'done' | 'total' | 'started_at'>,
+  t: Pick<ActiveTaskOut, 'done' | 'total' | 'started_at'> & { rpm_limit?: number | null },
   now: Date = new Date(),
 ): string | null {
   if (t.done === null || t.total === null || !t.started_at) return null
+  if (t.done >= t.total) return null
+  // Paced model: calls leave at the per-minute limit, so that rate says how long is left.
+  if (t.rpm_limit && t.rpm_limit > 0) return leftLabel(((t.total - t.done) / t.rpm_limit) * 60)
   const elapsed = (now.getTime() - new Date(t.started_at).getTime()) / 1000
-  if (t.done < MIN_DONE || elapsed < MIN_SECONDS || t.done >= t.total) return null
-  const seconds = ((t.total - t.done) / t.done) * elapsed
+  if (t.done < MIN_DONE || elapsed < MIN_SECONDS) return null
+  return leftLabel(((t.total - t.done) / t.done) * elapsed)
+}
+
+function leftLabel(seconds: number): string {
   if (seconds < 60) return 'less than a minute left'
   const minutes = Math.round(seconds / 60)
   if (minutes < 60) return `about ${minutes} min left`

@@ -4,9 +4,11 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import type { ProgressEvent } from '@/hooks/useSearchProgress'
 import type { ScreeningRunOut } from '@/lib/types'
+import { useAiQuota } from '@/hooks/useMe'
 import { useCancelScreening, useStartScreening } from '@/hooks/useScreening'
 import { useScreeningResults } from '@/hooks/useScreeningResults'
 import { api } from '@/lib/api'
+import { paceMinutes } from '@/lib/pacing'
 import { runProgress } from '@/lib/progress'
 import { isWaitingOnGoogle } from '@/lib/batch'
 import { isDailyPause, pausedMessage } from '@/lib/quota'
@@ -148,15 +150,22 @@ export function ScreeningProgress({ projectId, run, events, criteriaVersion }: P
     return () => clearInterval(tick)
   }, [run.status])
 
+  const { data: aiQuota } = useAiQuota()
   const waitingOnGoogle = isWaitingOnGoogle(run)
   const batchRun = run.mode === 'batch'
   const { title, text } = describe(run, done)
   const dailyPause = isDailyPause(run)
   const paused = run.status === 'paused' || run.status === 'cancelled'
+  // A paced model sends calls at its per-minute limit, so that rate gives the time left.
+  const rpm = batchRun ? null : aiQuota?.rpm_limit
   const eta =
-    run.status === 'running' && done > 0 && run.started_at && now > 0
-      ? Math.max(1, Math.ceil((((now - new Date(run.started_at).getTime()) / done) * (total - done)) / 60000))
-      : null
+    run.status !== 'running'
+      ? null
+      : rpm
+        ? paceMinutes(Math.max(0, total - done), rpm)
+        : done > 0 && run.started_at && now > 0
+          ? Math.max(1, Math.ceil((((now - new Date(run.started_at).getTime()) / done) * (total - done)) / 60000))
+          : null
 
   return (
     <div className="space-y-4">

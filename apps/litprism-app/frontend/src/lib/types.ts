@@ -47,6 +47,8 @@ export interface ActiveTaskOut {
   run_id: string | null
   status: 'running' | 'paused'
   resume_at: string | null
+  /** The model's requests-per-minute limit; the paced rate drives the time left. Null = unpaced. */
+  rpm_limit: number | null
 }
 
 export interface ActiveTasksOut {
@@ -343,6 +345,10 @@ export interface ScreeningRunOut {
   /** Set when a run is started: AI calls counted today, and left (when LLM_DAILY_LIMIT is set). */
   daily_calls_used: number | null
   daily_calls_left: number | null
+  /** Set when a run is started: AI calls to make, minutes at the model's limit (null = unpaced). */
+  estimated_calls: number | null
+  expected_minutes: number | null
+  rpm_limit: number | null
   started_at: string | null
   completed_at: string | null
   resumed_at: string | null
@@ -549,6 +555,8 @@ export interface BenchmarkMetrics {
 export interface AiQuotaOut {
   daily_calls_used: number | null
   daily_calls_left: number | null
+  /** Requests per minute allowed for the model asked about (or the default); null = unpaced. */
+  rpm_limit: number | null
 }
 
 export interface BenchmarkRunOut {
@@ -581,6 +589,9 @@ export interface BenchmarkRunOut {
   resume_at: string | null
   daily_calls_used: number | null
   daily_calls_left: number | null
+  /** Set when a run is started. */
+  expected_minutes: number | null
+  rpm_limit: number | null
 }
 
 export type BenchmarkStrategy =

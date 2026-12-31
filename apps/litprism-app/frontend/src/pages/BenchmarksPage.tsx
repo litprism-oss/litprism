@@ -7,6 +7,7 @@ import {
   useResumeBenchmark,
   useStartBenchmark,
 } from '@/hooks/useBenchmarks'
+import { paceEstimate } from '@/lib/pacing'
 import { isDailyPause, pausedMessage, preRunWarning } from '@/lib/quota'
 import {
   STRATEGIES,
@@ -48,9 +49,9 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
   const start = useStartBenchmark()
   const resume = useResumeBenchmark()
   const cancel = useCancelBenchmark()
-  const { data: aiQuota } = useAiQuota()
   const [strategy, setStrategy] = useState<BenchmarkStrategy>('baseline')
   const [model, setModel] = useState('')
+  const { data: aiQuota } = useAiQuota(model)
   const [stronger, setStronger] = useState('')
   const { data: me } = useMe()
   const [mode, setMode] = useState<RunMode>('live')
@@ -61,6 +62,7 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
   const run = ds.latest_run
   const running = run?.status === 'pending' || run?.status === 'running'
   const dailyPause = !!run && isDailyPause(run)
+  const paced = paceEstimate(calls, aiQuota?.rpm_limit)
   const warning = preRunWarning(calls, aiQuota?.daily_calls_left ?? null)
   const m = run?.status === 'completed' ? run.metrics : null
 
@@ -269,6 +271,11 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
           ? 'Running…'
           : `Run ${(info.short ?? info.label).toLowerCase()} · about ${calls.toLocaleString()} AI calls${escalating ? ', plus one stronger-model call per unsure record' : ''}`}
       </Button>
+      {paced && mode === 'live' && !running && (
+        <p className="text-[13px] text-text-2" role="status">
+          {paced}
+        </p>
+      )}
       {warning && mode === 'live' && (
         <p role="status" className="text-xs text-uncertain-fg">
           {warning}
