@@ -27,6 +27,30 @@ export function useStaleCount(projectId: string) {
   })
 }
 
+/** The stored check of the active criteria; none (404) is a normal answer, not an error. */
+export function useCriteriaCheck(projectId: string, activeCriteriaId?: string) {
+  return useQuery({
+    queryKey: ['criteria', projectId, 'check', activeCriteriaId],
+    queryFn: async () => {
+      try {
+        return await api.criteria.getCheck(projectId)
+      } catch {
+        return null
+      }
+    },
+    enabled: !!projectId && !!activeCriteriaId,
+    retry: false,
+  })
+}
+
+export function useRunCriteriaCheck(projectId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.criteria.runCheck(projectId),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['criteria', projectId, 'check'] }),
+  })
+}
+
 export function useCreateCriteria(projectId: string) {
   const qc = useQueryClient()
   return useMutation({

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { useCriteria, useCriteriaHistory, useCreateCriteria, useStaleCount } from '@/hooks/useCriteria'
 import { useProject } from '@/hooks/useProjects'
+import { CriteriaCheckPanel } from '@/components/criteria/CriteriaCheckPanel'
 import { CriterionList } from '@/components/criteria/CriterionList'
 import { PageHeader } from '@/components/common/PageHeader'
 import { Banner } from '@/components/common/Banner'
@@ -13,6 +14,7 @@ import { RECOMMENDED_THRESHOLD } from '@/lib/reviewTypes'
 export function CriteriaPage() {
   const { projectId = '' } = useParams()
   const base = `/projects/${projectId}`
+  const [params] = useSearchParams()
 
   const { data: active, isLoading } = useCriteria(projectId)
   const { data: history } = useCriteriaHistory(projectId)
@@ -156,6 +158,15 @@ export function CriteriaPage() {
             invalidIndex={showErrors && emptyExclusion >= 0 ? emptyExclusion : null}
           />
         </div>
+
+        {hasActive && (
+          <CriteriaCheckPanel
+            projectId={projectId}
+            active={active}
+            dirty={dirty}
+            autoRun={params.get('check') === '1'}
+          />
+        )}
 
         <section aria-labelledby="threshold-h" className="rounded-xl border border-line bg-surface p-4">
           <h2 id="threshold-h" className="text-base font-semibold text-ink">

@@ -26,6 +26,10 @@ export function useStartBenchmark() {
   })
 }
 
+export function useBenchmarkCriteriaCheck() {
+  return useMutation({ mutationFn: (slug: string) => api.benchmarks.criteriaCheck(slug) })
+}
+
 export function useBenchmarkCompare(anyRunning: boolean) {
   return useQuery({
     queryKey: ['benchmarks', 'compare'],

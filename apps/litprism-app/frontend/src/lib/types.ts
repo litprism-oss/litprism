@@ -292,6 +292,34 @@ export interface CriteriaOut {
   superseded_at: string | null
 }
 
+export interface CriteriaOption {
+  label: string
+  rewrite: string
+}
+
+export type CriteriaIssueKind =
+  | 'ambiguous'
+  | 'overlapping'
+  | 'contradictory'
+  | 'not_checkable_from_abstract'
+  | 'missing_definition'
+
+export interface CriteriaIssue {
+  criterion: string
+  kind: CriteriaIssueKind
+  question: string
+  options: CriteriaOption[]
+  severity: 'high' | 'low'
+}
+
+export interface CriteriaCheckOut {
+  id: string | null
+  criteria_id: string | null
+  issues: CriteriaIssue[]
+  model_used: string
+  created_at: string | null
+}
+
 export interface CriteriaCreate {
   inclusion: string[]
   exclusion: string[]

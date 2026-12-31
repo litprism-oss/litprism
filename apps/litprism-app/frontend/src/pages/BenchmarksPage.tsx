@@ -25,6 +25,8 @@ import {
 } from '@/lib/benchmarkCompare'
 import type { BenchmarkDatasetOut, BenchmarkStrategy, RunMode } from '@/lib/types'
 import { useAiQuota, useMe } from '@/hooks/useMe'
+import { useBenchmarkCriteriaCheck } from '@/hooks/useBenchmarks'
+import { CriteriaCheckCards } from '@/components/criteria/CriteriaCheckCards'
 import { RunModeChoice } from '@/components/screening/RunModeChoice'
 import { PageHeader } from '@/components/common/PageHeader'
 import { Banner } from '@/components/common/Banner'
@@ -63,6 +65,7 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
   const escalating = isEscalation(strategy)
   const strongerModel = stronger.trim() || ds.default_escalation_model || ''
   const run = ds.latest_run
+  const criteriaCheck = useBenchmarkCriteriaCheck()
   const running = run?.status === 'pending' || run?.status === 'running'
   const dailyPause = !!run && isDailyPause(run)
   const paced = paceEstimate(calls, aiQuota?.rpm_limit)
@@ -98,6 +101,22 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
             <li key={c}>Exclude: {c}</li>
           ))}
         </ul>
+        <div className="mt-2">
+          <Button
+            type="button"
+            variant="link"
+            className="h-auto p-0 text-xs"
+            disabled={criteriaCheck.isPending}
+            onClick={() => criteriaCheck.mutate(ds.slug, { onError: (e) => toast.error(e.message) })}
+          >
+            {criteriaCheck.isPending ? 'Checking…' : 'Check these criteria'}
+          </Button>
+          {criteriaCheck.data && (
+            <div className="mt-2">
+              <CriteriaCheckCards issues={criteriaCheck.data.issues} />
+            </div>
+          )}
+        </div>
       </details>
 
       {running && run?.mode === 'batch' && (
