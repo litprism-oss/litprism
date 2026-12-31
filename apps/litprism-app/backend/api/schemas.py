@@ -56,6 +56,9 @@ class AiQuotaOut(BaseModel):
 
     daily_calls_used: int | None = None
     daily_calls_left: int | None = None
+    # Requests per minute allowed for the model (the one asked for, else the default); None =
+    # unpaced.
+    rpm_limit: int | None = None
 
 
 class MeOut(BaseModel):
@@ -116,6 +119,8 @@ class ActiveTaskOut(BaseModel):
     # "paused" when the AI's daily limit was reached; resume_at is when it continues by itself.
     status: str = "running"
     resume_at: datetime | None = None
+    # The model's requests-per-minute limit, when the task's pace is bound by it.
+    rpm_limit: int | None = None
 
 
 class ActiveTasksOut(BaseModel):

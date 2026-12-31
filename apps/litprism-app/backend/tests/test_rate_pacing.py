@@ -109,3 +109,12 @@ async def test_benchmark_start_reports_expected_minutes(client, db, monkeypatch)
         body = (await client.post(f"/benchmarks/{slug}/run", json={"model": "gemini-x"})).json()
     assert body["rpm_limit"] == 10
     assert body["expected_minutes"] == round(body["estimated_calls"] / 10, 1)
+
+
+async def test_ai_quota_reports_the_rpm_limit(client, monkeypatch):
+    monkeypatch.setenv("LLM_RPM_LIMITS", '{"gemini-x": 15}')
+    with patch.object(rate_limit.settings, "llm_provider", "gemini"):
+        body = (await client.get("/me/ai-quota", params={"model": "gemini-x"})).json()
+        other = (await client.get("/me/ai-quota", params={"model": "gemini-y"})).json()
+    assert body["rpm_limit"] == 15
+    assert other["rpm_limit"] is None  # LLM_RPM=0 from the fixture: unpaced
