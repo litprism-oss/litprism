@@ -433,3 +433,10 @@ def pubmed_medline_txt_path(tmp_path):
     p = tmp_path / "pubmed_medline.txt"
     p.write_text(content)
     return str(p)
+
+
+@pytest.fixture(autouse=True)
+def _unpaced_ai_calls(monkeypatch):
+    """Unit tests never wait for the per-minute pacer; pacing tests set their own limits."""
+    monkeypatch.setenv("LLM_RPM", "0")
+    monkeypatch.delenv("LLM_RPM_LIMITS", raising=False)

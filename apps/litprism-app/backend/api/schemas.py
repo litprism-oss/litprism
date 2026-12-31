@@ -353,6 +353,11 @@ class ScreeningRunOut(BaseModel):
     # Set when a run is started: AI calls counted today, and left when LLM_DAILY_LIMIT is set.
     daily_calls_used: int | None = None
     daily_calls_left: int | None = None
+    # Set when a run is started: AI calls still to make, and minutes at the model's per-minute
+    # limit (None when the model is unpaced).
+    estimated_calls: int | None = None
+    expected_minutes: float | None = None
+    rpm_limit: int | None = None
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -667,6 +672,8 @@ class BenchmarkRunOut(BaseModel):
     resume_at: datetime | None = None
     daily_calls_used: int | None = None
     daily_calls_left: int | None = None
+    expected_minutes: float | None = None  # set when a run is started
+    rpm_limit: int | None = None  # the model's requests per minute; None = unpaced
 
     model_config = {"from_attributes": True}
 

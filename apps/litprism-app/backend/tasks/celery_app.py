@@ -41,3 +41,10 @@ def _count_llm_calls(**_kwargs) -> None:
     from services.quota import install_call_counter
 
     install_call_counter()
+
+
+@worker_process_init.connect
+def _pace_llm_calls(**_kwargs) -> None:
+    from services.rate_limit import install_rate_limiter
+
+    install_rate_limiter()
