@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/lib/api'
-import type { BenchmarkRunIn } from '@/lib/types'
+import type { BenchmarkCriteria, BenchmarkRunIn } from '@/lib/types'
 
 export function useBenchmarks() {
   return useQuery({
@@ -27,7 +27,10 @@ export function useStartBenchmark() {
 }
 
 export function useBenchmarkCriteriaCheck() {
-  return useMutation({ mutationFn: (slug: string) => api.benchmarks.criteriaCheck(slug) })
+  return useMutation({
+    mutationFn: ({ slug, criteria }: { slug: string; criteria?: BenchmarkCriteria }) =>
+      api.benchmarks.criteriaCheck(slug, criteria),
+  })
 }
 
 export function useBenchmarkCompare(anyRunning: boolean) {

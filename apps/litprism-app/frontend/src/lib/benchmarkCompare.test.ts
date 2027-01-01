@@ -7,7 +7,7 @@ function row(strategy: BenchmarkCompareRow['strategy'], recall: number | null, w
   return {
     dataset_slug: 'd', dataset_name: 'D', strategy, model: 'm', run_id: strategy, completed_at: null,
     metrics, calls: 1, input_tokens: null, output_tokens: null, duration_seconds: null, excluded_from_scoring: 0,
-    escalation_model: null, escalated: null, escalated_share: null, repeats: 1,
+    escalation_model: null, escalated: null, escalated_share: null, repeats: 1, criteria_label: null, criteria: null,
   }
 }
 
@@ -80,5 +80,16 @@ describe('escalation', () => {
   it('counts two calls per record for two-pass + escalate', () => {
     expect(estimatedCalls(110, 'two-pass-escalate')).toBe(220)
     expect(estimatedCalls(110, 'escalate')).toBe(110)
+  })
+})
+
+describe('rowKey with reworded criteria', () => {
+  it('gives the published wording and each variant their own key', () => {
+    const a = { ...row('baseline', 0.8, 0.4), criteria_label: 'A' }
+    expect(rowKey(a)).toBe('baseline|m|c:A')
+    expect(rowKey(row('baseline', 0.8, 0.4))).toBe('baseline|m')
+    expect(bestBalanceKey([row('baseline', 0.8, 0.4), { ...a, metrics: { ...a.metrics, recall: 0.9 } }])).toBe(
+      'baseline|m|c:A',
+    )
   })
 })

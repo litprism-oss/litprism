@@ -542,3 +542,164 @@ async def test_compare_row_carries_repeats(client, db):
     await db.commit()
     row = (await client.get("/benchmarks/compare")).json()[0]
     assert row["repeats"] == 3 and row["metrics"]["recall_min"] == 0.7
+
+
+# --- Reworded criteria (variants) -----------------------------------------------------------
+
+_VARIANT = {"inclusion": ["Reworded inclusion"], "exclusion": ["Reworded exclusion"]}
+
+
+async def _slug(db) -> str:
+    await seed_datasets(db)
+    return (await db.execute(select(BenchmarkDataset).limit(1))).scalar_one().slug
+
+
+async def _start(client, slug, **body):
+    with patch("api.benchmarks.run_benchmark.delay"):
+        return await client.post(f"/benchmarks/{slug}/run", json=body)
+
+
+async def test_run_with_a_variant_stores_wording_and_label(client, db):
+    slug = await _slug(db)
+    resp = await _start(client, slug, criteria=_VARIANT, criteria_label="  My wording ")
+    assert resp.status_code == 202, resp.text
+    assert resp.json()["criteria"] == _VARIANT and resp.json()["criteria_label"] == "My wording"
+
+
+async def test_variant_label_defaults(client, db):
+    slug = await _slug(db)
+    resp = await _start(client, slug, criteria=_VARIANT)
+    assert resp.json()["criteria_label"] == "Reworded criteria"
+
+
+async def test_run_without_a_variant_has_no_wording(client, db):
+    slug = await _slug(db)
+    resp = await _start(client, slug, criteria_label="ignored")
+    assert resp.json()["criteria"] is None and resp.json()["criteria_label"] is None
+
+
+async def test_variant_equal_to_published_is_stored_as_null(client, db):
+    slug = await _slug(db)
+    ds = (await db.execute(select(BenchmarkDataset).limit(1))).scalar_one()
+    same = {
+        "inclusion": [f"  {i} " for i in ds.criteria["inclusion"]],
+        "exclusion": list(ds.criteria.get("exclusion", [])),
+    }
+    resp = await _start(client, slug, criteria=same, criteria_label="Same")
+    assert resp.status_code == 202, resp.text
+    assert resp.json()["criteria"] is None and resp.json()["criteria_label"] is None
+
+
+async def test_variant_validation(client, db):
+    slug = await _slug(db)
+    bad = [
+        {"inclusion": [], "exclusion": []},
+        {"inclusion": ["   "], "exclusion": []},
+        {"inclusion": ["x" * 1001], "exclusion": []},
+        {"inclusion": ["ok"] * 31, "exclusion": []},
+        {"inclusion": ["ok"], "exclusion": ["ok"] * 31},
+    ]
+    for criteria in bad:
+        resp = await client.post(f"/benchmarks/{slug}/run", json={"criteria": criteria})
+        assert resp.status_code == 422, criteria
+    too_long = await client.post(
+        f"/benchmarks/{slug}/run", json={"criteria": _VARIANT, "criteria_label": "x" * 81}
+    )
+    assert too_long.status_code == 422
+
+
+def _ok_screener(seen: list):
+    async def fake_batch(articles, criteria, stage):
+        seen.append(criteria)
+        return [
+            ScreeningResult(
+                article_id=a.id,
+                decision="include",
+                confidence=0.9,
+                reasoning="x",
+                criteria_hits=[],
+                model_used="fake-model",
+                llm_provider="fake",
+                stage="abstract",
+                screened_at=datetime.now(UTC),
+            )
+            for a in articles
+        ], []
+
+    screener = MagicMock()
+    screener.calls = 1
+    screener.ascreen_batch = fake_batch
+    return screener
+
+
+async def _run_task(db, **run_kw):
+    ds = (await db.execute(select(BenchmarkDataset).limit(1))).scalar_one()
+    run = BenchmarkRun(dataset_id=ds.id, status="pending", total=ds.record_count, **run_kw)
+    db.add(run)
+    await db.commit()
+    seen: list = []
+    from tasks import benchmark as task
+
+    with (
+        patch("litprism.screen.screener.Screener.from_env", return_value=_ok_screener(seen)),
+        patch("db.engine.AsyncSessionLocal", return_value=_Ctx(db)),
+    ):
+        await task._run(run.id)
+    await db.refresh(run)
+    assert run.status == "completed", run.error
+    return ds, seen
+
+
+async def test_live_task_screens_with_the_variant_wording(db):
+    await seed_datasets(db)
+    _, seen = await _run_task(db, criteria=_VARIANT, criteria_label="v", repeats=2)
+    assert seen and all(
+        c.inclusion == _VARIANT["inclusion"] and c.exclusion == _VARIANT["exclusion"] for c in seen
+    )
+
+
+async def test_live_task_without_a_variant_uses_published_wording(db):
+    await seed_datasets(db)
+    ds, seen = await _run_task(db)
+    assert seen and all(c.inclusion == ds.criteria["inclusion"] for c in seen)
+
+
+async def test_batch_plan_uses_the_variant_wording(db):
+    from tasks.batch import _benchmark_plan
+
+    await seed_datasets(db)
+    ds = (await db.execute(select(BenchmarkDataset).limit(1))).scalar_one()
+    records = list(
+        (await db.execute(select(BenchmarkRecord).where(BenchmarkRecord.dataset_id == ds.id)))
+        .scalars()
+        .all()
+    )
+    variant = BenchmarkRun(dataset_id=ds.id, strategy="baseline", criteria=_VARIANT)
+    plain = BenchmarkRun(dataset_id=ds.id, strategy="baseline")
+    assert _benchmark_plan(variant, ds, records)[1].inclusion == _VARIANT["inclusion"]
+    assert _benchmark_plan(plain, ds, records)[1].inclusion == ds.criteria["inclusion"]
+
+
+async def test_compare_gives_published_and_each_variant_their_own_row(client, db):
+    await seed_datasets(db)
+    ds = (await db.execute(select(BenchmarkDataset).limit(1))).scalar_one()
+
+    def mk(label, recall, day):
+        return BenchmarkRun(
+            dataset_id=ds.id,
+            status="completed",
+            strategy="baseline",
+            model_used="m1",
+            metrics={"recall": recall},
+            criteria=_VARIANT if label else None,
+            criteria_label=label,
+            completed_at=datetime(2026, 12, day, tzinfo=UTC),
+        )
+
+    db.add_all([mk(None, 0.8, 1), mk("A", 0.7, 2), mk("A", 0.9, 3), mk("B", 0.6, 4)])
+    await db.commit()
+    rows = (await client.get("/benchmarks/compare")).json()
+    got = {r["criteria_label"]: r["metrics"]["recall"] for r in rows}
+    assert got == {None: 0.8, "A": 0.9, "B": 0.6}
+    variant = next(r for r in rows if r["criteria_label"] == "A")
+    assert variant["criteria"] == _VARIANT

@@ -3,7 +3,7 @@ from typing import Literal
 
 from constants import ALL_SOURCES
 from enums import ExclusionReason, ReviewType
-from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 # ---------------------------------------------------------------------------
 # Projects
@@ -706,8 +706,31 @@ class BenchmarkRunOut(BaseModel):
     rpm_limit: int | None = None  # the model's requests per minute; None = unpaced
     repeats: int = 1
     repeat_metrics: list[dict] | None = None
+    criteria: dict | None = None  # the reworded criteria used; None = published
+    criteria_label: str | None = None
 
     model_config = {"from_attributes": True}
+
+
+class BenchmarkCriteriaIn(BaseModel):
+    """Criteria wording for a benchmark run or check; the dataset's labels never change."""
+
+    inclusion: list[str] = Field(max_length=30)
+    exclusion: list[str] = Field(default_factory=list, max_length=30)
+
+    @field_validator("inclusion", "exclusion")
+    @classmethod
+    def _clean(cls, items: list[str]) -> list[str]:
+        items = [i.strip() for i in items]
+        if any(not i or len(i) > 1000 for i in items):
+            raise ValueError("Each criterion needs 1–1000 characters.")
+        return items
+
+    @model_validator(mode="after")
+    def _needs_inclusion(self) -> "BenchmarkCriteriaIn":
+        if not self.inclusion:
+            raise ValueError("At least one inclusion criterion is needed.")
+        return self
 
 
 class BenchmarkRunIn(BaseModel):
@@ -720,6 +743,9 @@ class BenchmarkRunIn(BaseModel):
     mode: Literal["live", "batch"] = "live"
     # Screen the dataset this many times and report the mean (min-max).
     repeats: int = Field(default=1, ge=1, le=5)
+    # Reworded criteria to screen with instead of the published ones, and its short name.
+    criteria: BenchmarkCriteriaIn | None = None
+    criteria_label: str | None = Field(default=None, max_length=80)
 
 
 class BenchmarkCompareRow(BaseModel):
@@ -739,6 +765,8 @@ class BenchmarkCompareRow(BaseModel):
     escalated: int | None = None  # records sent to the stronger model
     escalated_share: float | None = None  # of the records with an abstract
     repeats: int = 1
+    criteria_label: str | None = None  # None = published wording
+    criteria: dict | None = None
 
 
 class BenchmarkDatasetOut(BaseModel):

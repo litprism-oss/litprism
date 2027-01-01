@@ -10,7 +10,7 @@ on:
         description: Leave empty to use the Wilson-disease sample (real records). Or a raw CSV URL with title, abstract and a label column (label, label_included, included)
         default: ""
       criteria_json:
-        description: 'Leave empty for the sample criteria. Or JSON: {"inclusion": [...], "exclusion": [...]}'
+        description: "Leave empty for the sample criteria (or, in the strategies comparison, the datasets' published criteria). Or reworded criteria as JSON: {\"inclusion\": [...], \"exclusion\": [...]}"
         default: ""
       limit:
         description: Screen a random sample of N records (all relevant ones are kept). 0 = everything
@@ -18,6 +18,9 @@ on:
       strategies:
         description: 'Compare screening strategies on all four built-in datasets (ignores the three inputs above). Comma list of baseline,two-pass,per-criterion,few-shot; "all" = every strategy; leave empty for the single-dataset run above'
         default: "all"
+      criteria_label:
+        description: Short name for the reworded criteria_json in the strategies comparison report
+        default: ""
       model:
         description: Model for the strategies comparison (empty = LLM_MODEL)
         default: ""
@@ -47,12 +50,19 @@ jobs:
           STRATEGIES: ${{ inputs.strategies }}
           MODEL: ${{ inputs.model }}
           REPEATS: ${{ inputs.repeats }}
+          CRITERIA: ${{ inputs.criteria_json }}
+          CRITERIA_LABEL: ${{ inputs.criteria_label }}
         run: |
+          extra=()
+          if [[ -n "$CRITERIA" ]]; then
+            printf '%s' "$CRITERIA" > reworded-criteria.json
+            extra=(--criteria-file reworded-criteria.json --criteria-label "$CRITERIA_LABEL")
+          fi
           list="$STRATEGIES"
           if [[ "$list" == "all" ]]; then list="baseline,two-pass,per-criterion,few-shot"; fi
           uv run --package litprism-screen python -m litprism.screen.compare \
             apps/litprism-app/backend/services/benchmark_data/*.json \
-            --strategies "$list" --model "$MODEL" --repeats "${REPEATS:-1}" --out report.md
+            --strategies "$list" --model "$MODEL" --repeats "${REPEATS:-1}" ${extra[@]+"${extra[@]}"} --out report.md
           cat report.md >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the report
         if: ${{ inputs.strategies != '' }}

@@ -47,9 +47,8 @@ async def _run(run_id: str) -> None:
             )
             usage, started = Usage(), time.monotonic()
             token = usage_sink.set(usage)
-            criteria = Criteria(
-                inclusion=ds.criteria["inclusion"], exclusion=ds.criteria["exclusion"]
-            )
+            wording = run.criteria or ds.criteria  # a variant, else the published wording
+            criteria = Criteria(inclusion=wording["inclusion"], exclusion=wording["exclusion"])
             results, error_count, held_out, start = [], 0, set(), 0
             prior_calls, prior_seconds = 0, 0.0
             repeats = max(run.repeats or 1, 1)

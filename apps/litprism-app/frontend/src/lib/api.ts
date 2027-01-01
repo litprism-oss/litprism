@@ -46,6 +46,7 @@ import type {
   BenchmarkRunOut,
   AiQuotaOut,
   BenchmarkRunIn,
+  BenchmarkCriteria,
   BenchmarkCompareRow,
   ActivityEventListOut,
   CalibrationCall,
@@ -121,8 +122,12 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(body),
       }),
-    criteriaCheck: (slug: string) =>
-      request<CriteriaCheckOut>(`/benchmarks/${slug}/criteria-check`, { method: 'POST' }),
+    /** No body checks the published criteria; a body checks that reworded variant. */
+    criteriaCheck: (slug: string, criteria?: BenchmarkCriteria) =>
+      request<CriteriaCheckOut>(`/benchmarks/${slug}/criteria-check`, {
+        method: 'POST',
+        ...(criteria ? { body: JSON.stringify(criteria) } : {}),
+      }),
     compare: () => request<BenchmarkCompareRow[]>('/benchmarks/compare'),
     resume: (runId: string) =>
       request<BenchmarkRunOut>(`/benchmarks/runs/${runId}/resume`, { method: 'POST' }),

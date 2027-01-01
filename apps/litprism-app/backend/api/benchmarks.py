@@ -15,6 +15,7 @@ from tasks.benchmark import run_benchmark
 
 from api.schemas import (
     BenchmarkCompareRow,
+    BenchmarkCriteriaIn,
     BenchmarkDatasetOut,
     BenchmarkRunIn,
     BenchmarkRunOut,
@@ -109,11 +110,11 @@ async def compare_benchmarks(_: CurrentUser, db: DB) -> list[BenchmarkCompareRow
             )
         ).all()
     }
-    seen: set[tuple[str, str, str | None, str | None]] = set()
+    seen: set[tuple[str, str, str | None, str | None, str | None]] = set()
     out: list[BenchmarkCompareRow] = []
     for run, ds in rows:  # newest first: the first row of each key is the latest run
         model = run.model_used or run.model
-        key = (ds.slug, run.strategy, model, run.escalation_model)
+        key = (ds.slug, run.strategy, model, run.escalation_model, run.criteria_label)
         if key in seen:
             continue
         seen.add(key)
@@ -133,6 +134,8 @@ async def compare_benchmarks(_: CurrentUser, db: DB) -> list[BenchmarkCompareRow
                 excluded_from_scoring=run.excluded_from_scoring,
                 escalation_model=run.escalation_model,
                 repeats=run.repeats or 1,
+                criteria_label=run.criteria_label,
+                criteria=run.criteria,
                 escalated=run.escalated,
                 escalated_share=(
                     round(run.escalated / abstracts[ds.id], 4)
@@ -141,13 +144,24 @@ async def compare_benchmarks(_: CurrentUser, db: DB) -> list[BenchmarkCompareRow
                 ),
             )
         )
-    out.sort(key=lambda r: (r.dataset_name, r.strategy, r.model or "", r.escalation_model or ""))
+    out.sort(
+        key=lambda r: (
+            r.dataset_name,
+            r.strategy,
+            r.model or "",
+            r.escalation_model or "",
+            r.criteria_label or "",
+        )
+    )
     return out
 
 
 @router.post("/{slug}/criteria-check", response_model=CriteriaCheckOut)
-async def check_benchmark_criteria(slug: str, user: Member, db: DB) -> CriteriaCheckOut:
-    """What the criteria check finds in a dataset's published criteria (read-only, not stored)."""
+async def check_benchmark_criteria(
+    slug: str, user: Member, db: DB, body: BenchmarkCriteriaIn | None = None
+) -> CriteriaCheckOut:
+    """What the criteria check finds in a dataset's published criteria, or in the reworded
+    criteria of the body (read-only, not stored)."""
     ds = (
         await db.execute(select(BenchmarkDataset).where(BenchmarkDataset.slug == slug))
     ).scalar_one_or_none()
@@ -167,11 +181,25 @@ async def check_benchmark_criteria(slug: str, user: Member, db: DB) -> CriteriaC
     )
     out = await criteria_check.run(
         review_type=None,
-        inclusion=list(ds.criteria.get("inclusion", [])),
-        exclusion=list(ds.criteria.get("exclusion", [])),
+        inclusion=body.inclusion if body else list(ds.criteria.get("inclusion", [])),
+        exclusion=body.exclusion if body else list(ds.criteria.get("exclusion", [])),
         samples=[(t, a) for t, a in samples],
     )
     return CriteriaCheckOut(issues=[i.model_dump() for i in out.issues], model_used=out.model_used)
+
+
+def _variant(body: BenchmarkRunIn, ds: BenchmarkDataset) -> tuple[dict | None, str | None]:
+    """The reworded criteria to store and their label; (None, None) when none were given or
+    they equal the published wording."""
+    if body.criteria is None:
+        return None, None
+    variant = {"inclusion": body.criteria.inclusion, "exclusion": body.criteria.exclusion}
+    published = {
+        k: [str(i).strip() for i in ds.criteria.get(k, [])] for k in ("inclusion", "exclusion")
+    }
+    if variant == published:
+        return None, None
+    return variant, (body.criteria_label or "").strip() or "Reworded criteria"
 
 
 @router.post("/{slug}/run", response_model=BenchmarkRunOut, status_code=status.HTTP_202_ACCEPTED)
@@ -233,9 +261,12 @@ async def start_benchmark(
         .select_from(BenchmarkRecord)
         .where(BenchmarkRecord.dataset_id == ds.id, BenchmarkRecord.abstract.is_not(None))
     )
+    variant, variant_label = _variant(body, ds)
     run = BenchmarkRun(
         dataset_id=ds.id,
         owner_id=user.id,
+        criteria=variant,
+        criteria_label=variant_label,
         status="pending",
         total=ds.record_count,
         strategy=body.strategy,

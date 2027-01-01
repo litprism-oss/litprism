@@ -62,8 +62,10 @@ export function rankRecall(r: Pick<BenchmarkCompareRow, 'metrics' | 'repeats'>):
   return r.repeats > 1 && recall_min != null ? recall_min : recall
 }
 
-export function rowKey(r: Pick<BenchmarkCompareRow, 'strategy' | 'model' | 'escalation_model'>): string {
-  return `${r.strategy}|${r.model ?? ''}${r.escalation_model ? `|${r.escalation_model}` : ''}`
+export function rowKey(
+  r: Pick<BenchmarkCompareRow, 'strategy' | 'model' | 'escalation_model'> & { criteria_label?: string | null },
+): string {
+  return `${r.strategy}|${r.model ?? ''}${r.escalation_model ? `|${r.escalation_model}` : ''}${r.criteria_label ? `|c:${r.criteria_label}` : ''}`
 }
 
 /**

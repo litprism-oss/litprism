@@ -23,7 +23,11 @@ import {
   sentToStronger,
   strategyName,
 } from '@/lib/benchmarkCompare'
-import type { BenchmarkDatasetOut, BenchmarkStrategy, RunMode } from '@/lib/types'
+import { CriteriaVariantEditor } from '@/components/benchmarks/CriteriaVariantEditor'
+import { CriteriaDiff } from '@/components/benchmarks/CriteriaDiff'
+import { draftProblem, isPublished, variantFields, variantName } from '@/lib/benchmarkCriteria'
+import { useBenchmarkDraftStore } from '@/store/useBenchmarkDraftStore'
+import type { BenchmarkCompareRow, BenchmarkCriteria, BenchmarkDatasetOut, BenchmarkStrategy, RunMode } from '@/lib/types'
 import { useAiQuota, useMe } from '@/hooks/useMe'
 import { useBenchmarkCriteriaCheck } from '@/hooks/useBenchmarks'
 import { CriteriaCheckCards } from '@/components/criteria/CriteriaCheckCards'
@@ -66,6 +70,12 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
   const strongerModel = stronger.trim() || ds.default_escalation_model || ''
   const run = ds.latest_run
   const criteriaCheck = useBenchmarkCriteriaCheck()
+  const draft = useBenchmarkDraftStore((st) => st.drafts[ds.slug])
+  const chosenVariant = useBenchmarkDraftStore((st) => st.useVariant[ds.slug] ?? false)
+  const setUseVariant = useBenchmarkDraftStore((st) => st.setUseVariant)
+  // A variant can be chosen only while it is valid and really differs from the published wording.
+  const variantUsable = !!draft && !draftProblem(draft) && !isPublished(draft, ds.criteria)
+  const useVariant = chosenVariant && variantUsable
   const running = run?.status === 'pending' || run?.status === 'running'
   const dailyPause = !!run && isDailyPause(run)
   const paced = paceEstimate(calls, aiQuota?.rpm_limit)
@@ -107,7 +117,7 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
             variant="link"
             className="h-auto p-0 text-xs"
             disabled={criteriaCheck.isPending}
-            onClick={() => criteriaCheck.mutate(ds.slug, { onError: (e) => toast.error(e.message) })}
+            onClick={() => criteriaCheck.mutate({ slug: ds.slug }, { onError: (e) => toast.error(e.message) })}
           >
             {criteriaCheck.isPending ? 'Checking…' : 'Check these criteria'}
           </Button>
@@ -116,6 +126,9 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
               <CriteriaCheckCards issues={criteriaCheck.data.issues} />
             </div>
           )}
+        </div>
+        <div className="mt-2">
+          <CriteriaVariantEditor slug={ds.slug} published={ds.criteria} disabled={running} />
         </div>
       </details>
 
@@ -177,6 +190,15 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
         <Banner tone="error" title="The last run failed">
           {run.error ?? 'No details were recorded.'} You can run it again.
         </Banner>
+      )}
+
+      {m && run?.criteria && (
+        <div className="rounded-lg bg-muted p-3">
+          <p className="mb-1.5 text-[13px] font-semibold">
+            Criteria used: {variantName(run.criteria_label)}
+          </p>
+          <CriteriaDiff published={ds.criteria} used={run.criteria} />
+        </div>
       )}
 
       {m && (
@@ -326,6 +348,24 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
         </span>
       </label>
 
+      <label className="flex flex-col gap-1 text-[13px] sm:max-w-xs">
+        <span className="font-semibold">Criteria</span>
+        <select
+          className="min-h-11 rounded-lg border border-line-strong bg-surface px-2 text-sm text-ink"
+          value={useVariant ? 'variant' : 'published'}
+          onChange={(e) => setUseVariant(ds.slug, e.target.value === 'variant')}
+          disabled={running}
+        >
+          <option value="published">Published</option>
+          {variantUsable && <option value="variant">{draft.label.trim() || 'Reworded criteria'}</option>}
+        </select>
+        <span className="text-xs text-text-2">
+          {variantUsable
+            ? 'Your reworded criteria from “Source and criteria”. Scores are compared with the same labels.'
+            : 'Reword them under “Source and criteria” to try another wording.'}
+        </span>
+      </label>
+
       <RunModeChoice
         value={mode}
         onChange={setMode}
@@ -345,6 +385,7 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
               escalation_model: escalating ? strongerModel || null : null,
               mode: me?.batch_supported && !escalating ? mode : 'live',
               repeats: mode === 'batch' && me?.batch_supported && !escalating ? 1 : repeats,
+              ...variantFields(draft, useVariant, ds.criteria),
             },
             { onError: (e) => toast.error(e.message) },
           )
@@ -372,9 +413,40 @@ function DatasetCard({ ds, busy }: { ds: BenchmarkDatasetOut; busy: boolean }) {
   )
 }
 
-function CompareSection({ anyRunning }: { anyRunning: boolean }) {
+function CriteriaCell({ row, published }: { row: BenchmarkCompareRow; published: BenchmarkCriteria | undefined }) {
+  if (!row.criteria_label) return <span className="text-text-2">Published</span>
+  return (
+    <span className="group relative inline-block">
+      <span
+        tabIndex={0}
+        className="cursor-help rounded-full bg-primary/10 px-2 py-0.5 font-semibold text-primary underline decoration-dotted"
+      >
+        {row.criteria_label}
+      </span>
+      {row.criteria && published && (
+        <span
+          role="tooltip"
+          className="invisible absolute left-0 top-full z-10 mt-1 w-80 max-w-[80vw] rounded-lg border border-line bg-surface p-2 shadow-lg group-focus-within:visible group-hover:visible"
+        >
+          <span className="mb-1 block text-xs font-semibold">Changed from the published wording</span>
+          <CriteriaDiff published={published} used={row.criteria} />
+        </span>
+      )}
+    </span>
+  )
+}
+
+function CompareSection({
+  anyRunning,
+  datasets,
+}: {
+  anyRunning: boolean
+  datasets: BenchmarkDatasetOut[]
+}) {
   const { data } = useBenchmarkCompare(anyRunning)
-  const groups = groupByDataset(data ?? [])
+  const [variantsOnly, setVariantsOnly] = useState(false)
+  const hasVariants = !!data?.some((r) => r.criteria_label)
+  const groups = groupByDataset(variantsOnly ? (data ?? []).filter((r) => r.criteria_label) : (data ?? []))
   if (groups.length === 0) return null
   return (
     <section className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4">
@@ -387,15 +459,30 @@ function CompareSection({ anyRunning }: { anyRunning: boolean }) {
           Nothing is adopted automatically.
         </p>
       </div>
+      {hasVariants && (
+        <div>
+          <Button
+            type="button"
+            size="sm"
+            variant={variantsOnly ? 'default' : 'outline'}
+            aria-pressed={variantsOnly}
+            onClick={() => setVariantsOnly(!variantsOnly)}
+          >
+            Variants only
+          </Button>
+        </div>
+      )}
       {groups.map((g) => {
+        const published = datasets.find((d) => d.slug === g.slug)?.criteria
         const best = bestBalanceKey(g.rows)
         return (
           <div key={g.slug} className="overflow-x-auto">
             <h3 className="mb-1.5 text-[13px] font-semibold">{g.name}</h3>
-            <table className="w-full min-w-[760px] text-left text-xs">
+            <table className="w-full min-w-[840px] text-left text-xs">
               <thead className="text-text-2">
                 <tr>
                   <th className="py-1 pr-2 font-medium">Strategy</th>
+                  <th className="px-2 font-medium">Criteria</th>
                   <th className="px-2 font-medium">Recall</th>
                   <th className="px-2 font-medium">Precision</th>
                   <th className="px-2 font-medium">Work saved</th>
@@ -418,6 +505,9 @@ function CompareSection({ anyRunning }: { anyRunning: boolean }) {
                           Best balance
                         </span>
                       )}
+                    </td>
+                    <td className="px-2">
+                      <CriteriaCell row={r} published={published} />
                     </td>
                     <td className="px-2 tabular-nums">{formatRange(r.metrics.recall, r.metrics.recall_min, r.metrics.recall_max, r.repeats)}</td>
                     <td className="px-2 tabular-nums">{formatRange(r.metrics.precision, r.metrics.precision_min, r.metrics.precision_max, r.repeats)}</td>
@@ -476,7 +566,7 @@ export function BenchmarksPage() {
       {data?.map((ds) => (
         <DatasetCard key={ds.slug} ds={ds} busy={anyRunning} />
       ))}
-      <CompareSection anyRunning={anyRunning} />
+      <CompareSection anyRunning={anyRunning} datasets={data ?? []} />
     </div>
   )
 }

@@ -565,6 +565,9 @@ class BenchmarkRun(Base):
     # their mean plus min/max).
     repeats: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     repeat_metrics: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # Reworded criteria ("variant") this run screened with; None = the dataset's published ones.
+    criteria: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    criteria_label: Mapped[str | None] = mapped_column(String(80), nullable=True)
 
 
 class Notification(Base):
