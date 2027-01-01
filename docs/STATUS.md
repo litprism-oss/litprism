@@ -78,7 +78,7 @@ The canonical product spec is `docs/litprism-spec-v7.md` (local only).
 | fix/rate-pacing | — | Pace AI calls per model under the requests-per-minute limit (shared Redis window across reviews, benchmarks, retries; LLM_RPM / LLM_RPM_LIMITS; default 10 for Gemini), time estimate before a run | ✅ Built (PR #119) |
 | fix/model-timeouts-repeats | — | Per-model call time limit (180 s for Gemma/Pro thinking models, 90 s Gemini; env overrides), retry a timeout once; benchmark runs repeated 1–5 times with mean (min–max) and "missed in some passes" | ✅ Built (PR #120) |
 | feat/criteria-check | — | Criteria check: one AI call finds ambiguous/overlapping/uncheckable criteria, asks a plain question with rewrite options, saves the chosen wording as a new criteria version; hint before first screening; read-only on benchmarks | ✅ Built (PR #121) |
-| feat/benchmark-criteria | — | Benchmark runs with reworded criteria (variants): editor + check, run with a variant, Compare row per variant with diff; CLI `--criteria-file` | 🚧 Building (started 2027-01-01 21:30Z) |
+| feat/benchmark-criteria | — | Benchmark runs with reworded criteria (variants): editor + check, run with a variant, Compare row per variant with diff; CLI `--criteria-file` | 🔍 PR open |
 ---
 
 

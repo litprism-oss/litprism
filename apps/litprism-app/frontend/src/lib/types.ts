@@ -633,6 +633,14 @@ export interface BenchmarkRunOut {
   repeats: number
   /** Metrics of each pass when repeats > 1. */
   repeat_metrics: BenchmarkMetrics[] | null
+  /** The reworded criteria this run screened with; null = the published wording. */
+  criteria: BenchmarkCriteria | null
+  criteria_label: string | null
+}
+
+export interface BenchmarkCriteria {
+  inclusion: string[]
+  exclusion: string[]
 }
 
 export type BenchmarkStrategy =
@@ -650,6 +658,9 @@ export interface BenchmarkRunIn {
   mode?: RunMode
   /** Screen the dataset this many times (1-5). */
   repeats?: number
+  /** Reworded criteria to screen with instead of the published ones. */
+  criteria?: BenchmarkCriteria
+  criteria_label?: string
 }
 
 export interface BenchmarkCompareRow {
@@ -669,6 +680,9 @@ export interface BenchmarkCompareRow {
   escalated: number | null
   escalated_share: number | null
   repeats: number
+  /** null = the published wording. */
+  criteria_label: string | null
+  criteria: BenchmarkCriteria | null
 }
 
 export interface BenchmarkDatasetOut {
