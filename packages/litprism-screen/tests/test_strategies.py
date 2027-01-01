@@ -295,6 +295,62 @@ async def test_compare_repeats_report_mean_and_range():
     assert "79.0% (72.0–85.0)" in report and "mean (min–max)" in report
 
 
+async def test_compare_criteria_file_is_loaded_and_passed_through(tmp_path):
+    import argparse
+    import json as _json
+
+    from litprism.screen import compare
+
+    crit = tmp_path / "c.json"
+    crit.write_text(_json.dumps({"inclusion": ["Reworded I1"], "exclusion": []}))
+    ds = tmp_path / "d.json"
+    ds.write_text(
+        _json.dumps(
+            {
+                "name": "Demo",
+                "criteria": {"inclusion": ["Published"], "exclusion": []},
+                "records": [{"title": "t", "abstract": ABSTRACT, "label": True}],
+            }
+        )
+    )
+    seen = []
+
+    async def fake_run_one(name, records, criteria, strategy, model):
+        seen.append(criteria.inclusion)
+        from litprism.screen.benchmark import Metrics
+
+        return compare.Row(name, strategy, "m", Metrics(1, 1, 0, 1.0, 1.0, 0.0, 0.0, 0), 1, 0.1, 0)
+
+    def args(**kw):
+        return argparse.Namespace(
+            datasets=[ds],
+            strategies="baseline",
+            model="",
+            repeats=1,
+            criteria_file=None,
+            criteria_label="",
+            **kw,
+        )
+
+    with patch.object(compare, "run_one", fake_run_one):
+        plain = await compare._main(args())
+        a = args()
+        a.criteria_file, a.criteria_label = crit, "My wording"
+        variant = await compare._main(a)
+    assert seen == [["Published"], ["Reworded I1"]]
+    assert "Criteria wording" not in plain and "**My wording**" in variant
+
+
+def test_compare_criteria_file_needs_an_inclusion_criterion(tmp_path):
+    import pytest
+    from litprism.screen import compare
+
+    bad = tmp_path / "b.json"
+    bad.write_text('{"inclusion": [], "exclusion": []}')
+    with pytest.raises(SystemExit):
+        compare.load_criteria_file(bad)
+
+
 # --- escalation ---------------------------------------------------------------------------
 
 

@@ -70,11 +70,26 @@ async def run_one(
     )
 
 
-def markdown(rows: list[Row]) -> str:
+def load_criteria_file(path: Path) -> dict[str, list[str]]:
+    """Reworded criteria from a JSON file: {"inclusion": [...], "exclusion": [...]}."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    inclusion = [str(i).strip() for i in data.get("inclusion", [])]
+    exclusion = [str(i).strip() for i in data.get("exclusion", [])]
+    if not any(inclusion) or not all(inclusion) or not all(exclusion):
+        raise SystemExit(f"{path}: needs at least one inclusion criterion and no empty items")
+    return {"inclusion": inclusion, "exclusion": exclusion}
+
+
+def markdown(rows: list[Row], criteria_label: str | None = None) -> str:
     def pct(v: float | None) -> str:
         return "n/a" if v is None else f"{v * 100:.1f}%"
 
     lines = ["### Screening strategies compared", ""]
+    if criteria_label:
+        lines += [
+            f"Criteria wording: **{criteria_label}** (reworded, not the published wording)",
+            "",
+        ]
     for name in dict.fromkeys(r.dataset for r in rows):
         lines += [
             f"**{name}**",
@@ -124,13 +139,14 @@ async def _main(args: argparse.Namespace) -> str:
     for s in strategies:
         get_strategy(s)  # fail early on a typo
     rows: list[Row] = []
+    reworded = load_criteria_file(args.criteria_file) if args.criteria_file else None
     for path in args.datasets:
         data = json.loads(path.read_text(encoding="utf-8"))
         records = [
             _Rec(str(i), r["title"], (r.get("abstract") or None), bool(r["label"]))
             for i, r in enumerate(data["records"])
         ]
-        criteria = Criteria(**data["criteria"])
+        criteria = Criteria(**(reworded or data["criteria"]))
         for s in strategies:
             passes = [
                 await run_one(data["name"], records, criteria, s, args.model or None)
@@ -141,7 +157,8 @@ async def _main(args: argparse.Namespace) -> str:
             row.calls = sum(p.calls for p in passes)
             row.seconds = sum(p.seconds for p in passes)
             rows.append(row)
-    return markdown(rows)
+    label = (args.criteria_label or "").strip() or ("Reworded criteria" if reworded else None)
+    return markdown(rows, label)
 
 
 def main() -> None:
@@ -156,6 +173,13 @@ def main() -> None:
         choices=range(1, 6),
         help="screen each dataset this many times and report mean (min-max)",
     )
+    ap.add_argument(
+        "--criteria-file",
+        type=Path,
+        help='JSON {"inclusion": [...], "exclusion": [...]} to screen with instead of each '
+        "dataset's published criteria (labels never change)",
+    )
+    ap.add_argument("--criteria-label", default="", help="short name for the reworded criteria")
     ap.add_argument("--out", type=Path, help="also write the Markdown report here")
     args = ap.parse_args()
     report = asyncio.run(_main(args))

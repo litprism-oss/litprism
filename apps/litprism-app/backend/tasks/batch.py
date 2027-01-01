@@ -424,7 +424,8 @@ def _benchmark_plan(run, ds, records):
     from services.benchmarks import as_article
 
     articles = [as_article(r) for r in records]
-    criteria = Criteria(inclusion=ds.criteria["inclusion"], exclusion=ds.criteria["exclusion"])
+    wording = run.criteria or ds.criteria  # a variant, else the published wording
+    criteria = Criteria(inclusion=wording["inclusion"], exclusion=wording["exclusion"])
     held_out: set[str] = set()
     examples = None
     to_screen = articles

@@ -99,3 +99,18 @@ async def test_benchmark_check_is_read_only(client, db):
     criteria = mock.await_args.args[1]
     assert criteria.inclusion
     assert (await client.post("/benchmarks/nope/criteria-check")).status_code == 404
+
+
+async def test_benchmark_check_with_a_body_checks_the_body(client, db):
+    await seed_datasets(db)
+    slug = (await client.get("/benchmarks")).json()[0]["slug"]
+    body = {"inclusion": ["Reworded I1"], "exclusion": ["Reworded E1"]}
+    with patch(_PATCH, AsyncMock(return_value=_check(1))) as mock:
+        resp = await client.post(f"/benchmarks/{slug}/criteria-check", json=body)
+    assert resp.status_code == 200
+    criteria = mock.await_args.args[1]
+    assert criteria.inclusion == ["Reworded I1"] and criteria.exclusion == ["Reworded E1"]
+    bad = await client.post(
+        f"/benchmarks/{slug}/criteria-check", json={"inclusion": [], "exclusion": []}
+    )
+    assert bad.status_code == 422
