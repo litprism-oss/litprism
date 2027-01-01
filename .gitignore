@@ -28,6 +28,7 @@ docs/*.md
 !docs/litprism-fix-rate-pacing.md
 !docs/litprism-fix-model-timeouts-repeats.md
 !docs/litprism-feat-criteria-check.md
+!docs/litprism-feat-benchmark-criteria.md
 
 # Environment variables
 .env
